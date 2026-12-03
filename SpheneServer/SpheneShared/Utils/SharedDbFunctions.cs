@@ -117,7 +117,7 @@ public static class SharedDbFunctions
     private static async Task<bool> TryMigrateGroup(SpheneDbContext context, Group group, string potentialNewOwnerUid, int maxGroupsByUser)
     {
         // Don't migrate system-owned public syncshells
-        if (group.OwnerUID == "SYS_PUBSN")
+        if (string.Equals(group.OwnerUID, PublicCitySyncshellIdentity.SystemUserUID, StringComparison.Ordinal))
         {
             return false;
         }
@@ -130,5 +130,20 @@ public static class SharedDbFunctions
         group.OwnerUID = potentialNewOwnerUid;
         await context.SaveChangesAsync().ConfigureAwait(false);
         return true;
+    }
+}
+
+/// <summary>Identity markers shared by the generated public city syncshells.</summary>
+public static class PublicCitySyncshellIdentity
+{
+    public const string SystemUserUID = "SYS_PUBSN";
+    public const string GroupGidPrefix = "PUB";
+
+    /// <summary>Returns whether a group is one of the system-generated public city syncshells.</summary>
+    public static bool IsPublicCityGroup(Group group)
+    {
+        return group is not null
+            && string.Equals(group.OwnerUID, SystemUserUID, StringComparison.Ordinal)
+            && group.GID.StartsWith(GroupGidPrefix, StringComparison.Ordinal);
     }
 }

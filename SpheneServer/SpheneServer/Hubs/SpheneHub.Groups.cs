@@ -108,6 +108,42 @@ public partial class SpheneHub
         return true;
     }
 
+    private async Task<AreaBoundSyncshellConsent> GetAcceptedAreaBoundConsent(AreaBoundSyncshell binding, string syncshellGID)
+    {
+        if (!PublicCitySyncshellIdentity.IsPublicCityGroup(binding.Group))
+        {
+            return await DbContext.AreaBoundSyncshellConsents
+                .SingleOrDefaultAsync(c => c.UserUID == UserUID && c.SyncshellGID == syncshellGID)
+                .ConfigureAwait(false);
+        }
+
+        // Public city syncshells share one logical consent. The rows stay
+        // per-shell for compatibility, so the newest accepted city row is
+        // authoritative for every generated city shell on every world.
+        return await GetPublicCityConsents()
+            .Where(c => c.HasAccepted)
+            .OrderByDescending(c => c.AcceptedRulesVersion)
+            .ThenByDescending(c => c.ConsentGivenAt)
+            .FirstOrDefaultAsync()
+            .ConfigureAwait(false);
+    }
+
+    private IQueryable<AreaBoundSyncshellConsent> GetPublicCityConsents()
+    {
+        return from consent in DbContext.AreaBoundSyncshellConsents
+               join shellGroup in DbContext.Groups on consent.SyncshellGID equals shellGroup.GID
+               where consent.UserUID == UserUID
+                   && shellGroup.OwnerUID == PublicCitySyncshellIdentity.SystemUserUID
+                   && shellGroup.GID.StartsWith(PublicCitySyncshellIdentity.GroupGidPrefix)
+               select consent;
+    }
+
+    private static bool HasValidConsent(AreaBoundSyncshellConsent consent, AreaBoundSyncshell binding)
+    {
+        if (consent is not { HasAccepted: true }) return false;
+        return !binding.RequireRulesAcceptance || consent.AcceptedRulesVersion >= binding.RulesVersion;
+    }
+
     [Authorize(Policy = "Identified")]
     public async Task GroupChangeGroupPermissionState(GroupPermissionDto dto)
     {
@@ -1359,12 +1395,10 @@ public partial class SpheneHub
         // Check user consent if rules acceptance is required
         if (binding.RequireRulesAcceptance)
         {
-            var consent = await DbContext.AreaBoundSyncshellConsents
-                .SingleOrDefaultAsync(c => c.UserUID == UserUID && c.SyncshellGID == dto.Group.GID)
-                .ConfigureAwait(false);
+            var consent = await GetAcceptedAreaBoundConsent(binding, dto.Group.GID).ConfigureAwait(false);
 
             // If no consent exists or rules version is outdated, deny auto-join
-            if (consent == null || !consent.HasAccepted || consent.AcceptedRulesVersion < binding.RulesVersion)
+            if (!HasValidConsent(consent, binding))
             {
                 return false;
             }
@@ -1412,30 +1446,15 @@ public partial class SpheneHub
 
         // Validate that the area-bound syncshell exists
         var binding = await DbContext.AreaBoundSyncshells
+            .Include(a => a.Group)
             .SingleOrDefaultAsync(a => a.GroupGID == syncshellGID)
             .ConfigureAwait(false);
 
         if (binding == null) return false;
 
         // Always check if user has valid consent (for auto-rejoin functionality)
-        var consent = await DbContext.AreaBoundSyncshellConsents
-            .SingleOrDefaultAsync(c => c.UserUID == UserUID && c.SyncshellGID == syncshellGID)
-            .ConfigureAwait(false);
-
-        // If no consent exists, user has never joined before
-        if (consent == null) return false;
-
-        // User must have accepted to auto-rejoin
-        if (!consent.HasAccepted) return false;
-
-        // If rules acceptance is required, check rules version
-        if (binding.RequireRulesAcceptance)
-        {
-            return consent.AcceptedRulesVersion >= binding.RulesVersion;
-        }
-
-        // For syncshells without rules, consent is valid if user has accepted before
-        return true;
+        var consent = await GetAcceptedAreaBoundConsent(binding, syncshellGID).ConfigureAwait(false);
+        return HasValidConsent(consent, binding);
     }
 
     [Authorize(Policy = "Identified")]
@@ -1445,21 +1464,40 @@ public partial class SpheneHub
 
         // Validate that the area-bound syncshell exists
         var binding = await DbContext.AreaBoundSyncshells
+            .Include(a => a.Group)
             .SingleOrDefaultAsync(a => a.GroupGID == syncshellGID)
             .ConfigureAwait(false);
 
         if (binding == null) return false;
 
-        // Find existing consent record
-        var consent = await DbContext.AreaBoundSyncshellConsents
-            .SingleOrDefaultAsync(c => c.UserUID == UserUID && c.SyncshellGID == syncshellGID)
-            .ConfigureAwait(false);
-
-        if (consent != null)
+        if (PublicCitySyncshellIdentity.IsPublicCityGroup(binding.Group))
         {
-            consent.HasAccepted = false;
-            consent.ConsentGivenAt = DateTime.UtcNow;
-            await DbContext.SaveChangesAsync().ConfigureAwait(false);
+            var cityConsents = await GetPublicCityConsents()
+                .Where(c => c.HasAccepted)
+                .ToListAsync()
+                .ConfigureAwait(false);
+            foreach (var cityConsent in cityConsents)
+            {
+                cityConsent.HasAccepted = false;
+                cityConsent.ConsentGivenAt = DateTime.UtcNow;
+            }
+            if (cityConsents.Count > 0)
+            {
+                await DbContext.SaveChangesAsync().ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            var consent = await DbContext.AreaBoundSyncshellConsents
+                .SingleOrDefaultAsync(c => c.UserUID == UserUID && c.SyncshellGID == syncshellGID)
+                .ConfigureAwait(false);
+
+            if (consent != null)
+            {
+                consent.HasAccepted = false;
+                consent.ConsentGivenAt = DateTime.UtcNow;
+                await DbContext.SaveChangesAsync().ConfigureAwait(false);
+            }
         }
 
         _logger.LogCallInfo(SpheneHubLogger.Args(syncshellGID, "Success"));

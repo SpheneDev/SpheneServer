@@ -182,8 +182,7 @@ public class PublicCitySyncshellService : IHostedService
 
     private async Task<User> GetOrCreateSystemUser(SpheneDbContext dbContext)
     {
-        const string systemUserUID = "SYS_PUBSN";
-        
+        var systemUserUID = PublicCitySyncshellIdentity.SystemUserUID;
         var systemUser = await dbContext.Users.FirstOrDefaultAsync(u => u.UID == systemUserUID);
         if (systemUser == null)
         {
@@ -368,7 +367,7 @@ public class PublicCitySyncshellService : IHostedService
         // Find all public syncshells owned by the system user that follow the old naming pattern
         var oldPublicSyncshells = await dbContext.Groups
             .Where(g => g.OwnerUID == systemUser.UID && 
-                       g.GID.StartsWith("PUB") &&
+                       g.GID.StartsWith(PublicCitySyncshellIdentity.GroupGidPrefix) &&
                        (g.Alias.Contains("_") || g.Alias.Length <= 10)) // Old pattern used underscores and was limited to 10 chars
             .ToListAsync(cancellationToken);
 
@@ -440,7 +439,7 @@ public class PublicCitySyncshellService : IHostedService
         do
         {
             var randomPart = StringUtils.GenerateRandomString(6);
-            gid = "PUB" + randomPart; // Use PUB prefix for public syncshells (3+6=9 chars, within 10 limit)
+            gid = PublicCitySyncshellIdentity.GroupGidPrefix + randomPart; // Use PUB prefix for public syncshells (3+6=9 chars, within 10 limit)
         }
         while (await dbContext.Groups.AnyAsync(g => g.GID == gid));
 
