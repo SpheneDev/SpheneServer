@@ -236,9 +236,16 @@ public partial class SpheneHub
                 or CommunityCommentService.ModAction.Remove
                 or CommunityCommentService.ModAction.Restore)
         {
+            var moderationText = action switch
+            {
+                CommunityCommentService.ModAction.Hide => "hidden",
+                CommunityCommentService.ModAction.Restore => "restored",
+                CommunityCommentService.ModAction.Remove => "removed",
+                _ => action.ToString().ToLowerInvariant(),
+            };
             await _notificationWriter.PushAsync(DbContext, outcome.Comment.AuthorUid,
                 UserNotificationKind.CommentModerated,
-                $"Your comment was {action.ToString().ToLowerInvariant()}ed",
+                $"Your comment was {moderationText}",
                 dto.Reason, UserUID, access.GroupGid,
                 dto.TargetKind.ToString().ToLowerInvariant(), dto.TargetId.ToString(),
                 $"mod:{action}:{outcome.Comment.Id}",
@@ -806,10 +813,11 @@ public partial class SpheneHub
     /// author (replies), mentions. Self-notifications suppressed.</summary>
     private async Task NotifyCommentAsync(CommunityComment comment, CommunityCommentService.CommentOutcome outcome)
     {
-        var now = DateTime.UtcNow;
         var contentKind = ((CommentTargetKind)comment.TargetKind).ToString().ToLowerInvariant();
         var snippet = Utils.MarkdownText.Strip(comment.Body);
-        snippet = snippet.Length > 120 ? snippet[..120].TrimEnd() + "..." : snippet;
+        snippet = snippet.Length > 120
+            ? Utils.MarkdownText.TruncateGraphemeSafe(snippet, 120).TrimEnd() + "..."
+            : snippet;
         var contentId = comment.TargetId.ToString();
 
         if (outcome.ParentAuthorUid != null
@@ -858,7 +866,8 @@ public partial class SpheneHub
         var comments = await DbContext.CommunityComments.AsNoTracking()
             .Where(c => commentIds.Contains(c.Id)).ToListAsync().ConfigureAwait(false);
         var snippetById = comments.ToDictionary(c => c.Id,
-            c => c.State == (int)CommentState.Visible ? c.Body[..Math.Min(120, c.Body.Length)]
+            c => c.State == (int)CommentState.Visible
+                ? Utils.MarkdownText.TruncateGraphemeSafe(c.Body, 120)
                 : $"[{(CommentState)c.State}]");
 
         return rows.Select(r => new CommunityReportDto(

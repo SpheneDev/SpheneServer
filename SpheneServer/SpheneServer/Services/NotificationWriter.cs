@@ -76,8 +76,8 @@ public class NotificationWriter
             ContentId = contentId,
             SubContentId = subContentId,
             TargetUid = targetUid,
-            Title = title.Length > TitleMaxLength ? title[..TitleMaxLength] : title,
-            Snippet = snippet?.Length > SnippetMaxLength ? snippet[..SnippetMaxLength] : snippet,
+            Title = MarkdownText.TruncateGraphemeSafe(title, TitleMaxLength),
+            Snippet = snippet == null ? null : MarkdownText.TruncateGraphemeSafe(snippet, SnippetMaxLength),
             DedupeKey = dedupeKey,
             CreatedAt = DateTime.UtcNow
         };

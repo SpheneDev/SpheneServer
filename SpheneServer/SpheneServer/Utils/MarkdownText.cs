@@ -1,4 +1,5 @@
 #nullable enable
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -50,6 +51,37 @@ public static partial class MarkdownText
     public static string Strip(string? markdown)
     {
         return Whitespace().Replace(StripInline(markdown), " ").Trim();
+    }
+
+    /// <summary>
+    /// Truncates plain text to a UTF-16 length without splitting a Unicode
+    /// text element. Server excerpts persist into durable notifications, so
+    /// cutting through a surrogate pair or emoji sequence here would make the
+    /// corruption permanent for every client rendering the row.
+    /// </summary>
+    public static string TruncateGraphemeSafe(string? text, int maxUtf16Length)
+    {
+        if (string.IsNullOrEmpty(text) || maxUtf16Length <= 0)
+        {
+            return string.Empty;
+        }
+        if (text.Length <= maxUtf16Length)
+        {
+            return text;
+        }
+
+        var end = 0;
+        var span = text.AsSpan();
+        while (end < text.Length && end < maxUtf16Length)
+        {
+            var elementLength = StringInfo.GetNextTextElementLength(span[end..]);
+            if (elementLength <= 0 || end + elementLength > maxUtf16Length)
+            {
+                break;
+            }
+            end += elementLength;
+        }
+        return end > 0 ? text[..end] : string.Empty;
     }
 
     /// <summary>Markdown → plain text preserving line breaks. Comments are
