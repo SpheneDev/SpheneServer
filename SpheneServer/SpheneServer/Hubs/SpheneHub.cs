@@ -67,6 +67,10 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
     private readonly bool _gifServiceEnabled;
     private readonly bool _gifPublicEnabled;
     private readonly int _gifTestKeyLimit;
+    private readonly bool _supportReportsEnabled;
+    private readonly int _supportReportMaxCompressedBytes;
+    private readonly int _supportReportMaxUncompressedBytes;
+    private readonly int _supportReportMaxPerUserPerDay;
 
     public SpheneHub(SpheneMetrics SpheneMetrics,
         IDbContextFactory<SpheneDbContext> spheneDbContextFactory, ILogger<SpheneHub> logger, SystemInfoService systemInfoService,
@@ -99,6 +103,10 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
         _gifServiceEnabled = configuration.GetValueOrDefault(nameof(ServerConfiguration.GifServiceEnabled), false);
         _gifPublicEnabled = configuration.GetValueOrDefault(nameof(ServerConfiguration.GifPublicEnabled), false);
         _gifTestKeyLimit = configuration.GetValueOrDefault(nameof(ServerConfiguration.GifTestKeyRequestLimitPerHour), 100);
+        _supportReportsEnabled = configuration.GetValueOrDefault(nameof(ServerConfiguration.SupportReportsEnabled), true);
+        _supportReportMaxCompressedBytes = configuration.GetValueOrDefault(nameof(ServerConfiguration.SupportReportMaxCompressedBytes), 1024 * 1024);
+        _supportReportMaxUncompressedBytes = configuration.GetValueOrDefault(nameof(ServerConfiguration.SupportReportMaxUncompressedBytes), 3 * 1024 * 1024);
+        _supportReportMaxPerUserPerDay = configuration.GetValueOrDefault(nameof(ServerConfiguration.SupportReportMaxPerUserPerDay), 3);
         _contextAccessor = contextAccessor;
         _redis = redisDb;
         _onlineSyncedPairCacheService = onlineSyncedPairCacheService;
@@ -197,6 +205,7 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
                 GifApiKey = gifAllowed ? _gifApiKey : string.Empty,
                 GifTestKeyLimit = _gifTestKeyLimit,
                 PublicProfilesEnabled = true,
+                SupportReportsEnabled = _supportReportsEnabled,
             },
             DefaultPreferredPermissions = new DefaultPermissionsDto()
             {

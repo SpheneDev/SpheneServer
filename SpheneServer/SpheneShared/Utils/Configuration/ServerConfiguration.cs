@@ -53,6 +53,17 @@ public class ServerConfiguration : SpheneConfigurationBase
     [RemoteConfiguration]
     public int ChatE2EEMaxDevicesPerUser { get; set; } = 8;
 
+    /// <summary>Allows clients to upload bounded, privacy-redacted support
+    /// diagnostics packages. Disable to reject new uploads without removing
+    /// access to already stored reports.</summary>
+    public bool SupportReportsEnabled { get; set; } = true;
+
+    public int SupportReportMaxCompressedBytes { get; set; } = 1024 * 1024;
+    public int SupportReportMaxUncompressedBytes { get; set; } = 3 * 1024 * 1024;
+    public int SupportReportMaxPerUserPerDay { get; set; } = 3;
+    /// <summary>Days stored support reports remain available. 0 disables automatic deletion.</summary>
+    public int SupportReportRetentionDays { get; set; } = 30;
+
     /// <summary>Optional GIF-provider API key (KLIPY) published to permitted
     /// clients in <c>ServerInfo</c> for private-chat GIF search. Empty disables
     /// server-published GIF search.</summary>

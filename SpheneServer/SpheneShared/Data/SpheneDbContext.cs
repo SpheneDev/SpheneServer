@@ -100,6 +100,7 @@ public class SpheneDbContext : DbContext
     public DbSet<CommunityModerationLog> CommunityModerationLogs { get; set; }
     public DbSet<SyncshellFavorite> SyncshellFavorites { get; set; }
     public DbSet<UserFollow> UserFollows { get; set; }
+    public DbSet<SupportReport> SupportReports { get; set; }
 
     protected override void OnModelCreating(ModelBuilder mb)
     {
@@ -334,6 +335,12 @@ public class SpheneDbContext : DbContext
         mb.Entity<Announcement>().HasKey(a => a.Id);
         mb.Entity<Announcement>().HasIndex(a => a.PublishedAt);
         mb.Entity<Announcement>().HasIndex(a => a.IsDraft);
+        mb.Entity<SupportReport>().ToTable("support_reports");
+        mb.Entity<SupportReport>().HasKey(r => r.Id);
+        mb.Entity<SupportReport>().HasIndex(r => r.ReferenceCode).IsUnique();
+        mb.Entity<SupportReport>().HasIndex(r => r.CreatedAtUtc);
+        mb.Entity<SupportReport>().HasIndex(r => new { r.Status, r.CreatedAtUtc });
+        mb.Entity<SupportReport>().HasOne(r => r.Reporter).WithMany().HasForeignKey(r => r.ReporterUID).HasPrincipalKey(u => u.UID).OnDelete(DeleteBehavior.Cascade);
 
         mb.Entity<UserNotification>().ToTable("user_notifications");
         mb.Entity<UserNotification>().HasKey(n => n.Id);

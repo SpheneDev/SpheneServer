@@ -74,7 +74,10 @@ namespace SpheneServer.Hubs
         public Task Client_UserUpdateSupporterStatus(bool isSupporter) => throw new PlatformNotSupportedException("Calling clientside method on server not supported");
         public Task Client_UserIdentityUpdated(UserDto dto) => throw new PlatformNotSupportedException("Calling clientside method on server not supported");
         public Task Client_AnnouncementPublished(AnnouncementDto dto) => throw new PlatformNotSupportedException("Calling clientside method on server not supported");
-        public Task Client_AnnouncementsChanged() => throw new PlatformNotSupportedException("Calling clientside method on server not supported");
+        public Task Client_AdminSupportReportCreated(Sphene.API.Dto.Support.SupportReportSummaryDto dto)
+        => throw new PlatformNotSupportedException();
+
+    public Task Client_AnnouncementsChanged() => throw new PlatformNotSupportedException("Calling clientside method on server not supported");
         public Task Client_CommunityChanged(CommunityChangedDto dto) => throw new PlatformNotSupportedException("Calling clientside method on server not supported");
 
         public Task Client_UserReactionChanged(UserReactionChangedDto dto) => throw new PlatformNotSupportedException("Calling clientside method on server not supported");

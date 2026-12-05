@@ -1699,6 +1699,101 @@ namespace SpheneServer.Migrations
                     b.ToTable("pending_file_transfers", (string)null);
                 });
 
+            modelBuilder.Entity("SpheneShared.Models.SupportReport", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("ClientGeneratedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("client_generated_at_utc");
+
+                    b.Property<string>("ClientVersion")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("client_version");
+
+                    b.Property<byte[]>("CompressedPayload")
+                        .HasColumnType("bytea")
+                        .HasColumnName("compressed_payload");
+
+                    b.Property<int>("CompressedSizeBytes")
+                        .HasColumnType("integer")
+                        .HasColumnName("compressed_size_bytes");
+
+                    b.Property<string>("Compression")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("compression");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<int>("FormatVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("format_version");
+
+                    b.Property<string>("PayloadHashSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("payload_hash_sha256");
+
+                    b.Property<string>("ReferenceCode")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasColumnName("reference_code");
+
+                    b.Property<string>("ReporterUID")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("reporter_uid");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reviewed_at_utc");
+
+                    b.Property<string>("ReviewedByUID")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("reviewed_by_uid");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer")
+                        .HasColumnName("status");
+
+                    b.Property<int>("UncompressedSizeBytes")
+                        .HasColumnType("integer")
+                        .HasColumnName("uncompressed_size_bytes");
+
+                    b.Property<string>("UserNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("user_note");
+
+                    b.HasKey("Id")
+                        .HasName("pk_support_reports");
+
+                    b.HasIndex("CreatedAtUtc")
+                        .HasDatabaseName("ix_support_reports_created_at_utc");
+
+                    b.HasIndex("ReferenceCode")
+                        .IsUnique()
+                        .HasDatabaseName("ix_support_reports_reference_code");
+
+                    b.HasIndex("ReporterUID")
+                        .HasDatabaseName("ix_support_reports_reporter_uid");
+
+                    b.HasIndex("Status", "CreatedAtUtc")
+                        .HasDatabaseName("ix_support_reports_status_created_at_utc");
+
+                    b.ToTable("support_reports", (string)null);
+                });
+
             modelBuilder.Entity("SpheneShared.Models.SyncshellCommunityEvent", b =>
                 {
                     b.Property<long>("Id")
@@ -3645,6 +3740,17 @@ namespace SpheneServer.Migrations
                         .HasConstraintName("fk_lodestone_auth_users_user_uid");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("SpheneShared.Models.SupportReport", b =>
+                {
+                    b.HasOne("SpheneShared.Models.User", "Reporter")
+                        .WithMany()
+                        .HasForeignKey("ReporterUID")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_support_reports_users_reporter_uid");
+
+                    b.Navigation("Reporter");
                 });
 
             modelBuilder.Entity("SpheneShared.Models.SyncshellCommunityEvent", b =>

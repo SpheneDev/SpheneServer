@@ -47,6 +47,8 @@ public class UserCleanupService : IHostedService
 
                 await PurgeTempInvites(dbContext).ConfigureAwait(false);
 
+                await PurgeExpiredSupportReports(dbContext, ct).ConfigureAwait(false);
+
                 dbContext.SaveChanges();
             }
 
@@ -57,6 +59,24 @@ public class UserCleanupService : IHostedService
 
             _logger.LogInformation("User Cleanup Complete, next run at {date}", now.Add(span));
             await Task.Delay(span, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task PurgeExpiredSupportReports(SpheneDbContext dbContext, CancellationToken ct)
+    {
+        try
+        {
+            var retentionDays = _configuration.GetValueOrDefault(nameof(ServerConfiguration.SupportReportRetentionDays), 30);
+            if (retentionDays <= 0) return;
+            var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
+            var removed = await dbContext.SupportReports
+                .Where(r => r.CreatedAtUtc < cutoff)
+                .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+            if (removed > 0) _logger.LogInformation("Purged {count} expired support reports", removed);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Error during support report purge");
         }
     }
 
