@@ -225,7 +225,7 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
     {
         await UpdateUserOnRedis().ConfigureAwait(false);
 
-        return false;
+        return true;
     }
 
     [Authorize(Policy = "Authenticated")]

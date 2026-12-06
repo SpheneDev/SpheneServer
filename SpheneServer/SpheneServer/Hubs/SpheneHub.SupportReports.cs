@@ -134,6 +134,23 @@ public partial class SpheneHub
         return true;
     }
 
+    /// <summary>Hard-deletes one report package. This is intentionally admin-only
+    /// because the compressed payload can contain operationally sensitive client
+    /// diagnostics even after client-side pseudonymization.</summary>
+    [Authorize(Policy = "Identified")]
+    public async Task<bool> AdminDeleteSupportReport(long id)
+    {
+        _logger.LogCallInfo(SpheneHubLogger.Args(id));
+        if (!await IsAdminUser().ConfigureAwait(false)) return false;
+        var report = await DbContext.SupportReports.SingleOrDefaultAsync(x => x.Id == id).ConfigureAwait(false);
+        if (report == null) return false;
+        var deleted = new SupportReportDeletedDto(report.Id, report.ReferenceCode);
+        DbContext.SupportReports.Remove(report);
+        await DbContext.SaveChangesAsync().ConfigureAwait(false);
+        await NotifyAdminsSupportReportDeleted(deleted).ConfigureAwait(false);
+        return true;
+    }
+
     private async Task<bool> IsAdminUser()
     {
         return await DbContext.Users.AsNoTracking()
@@ -147,6 +164,16 @@ public partial class SpheneHub
         if (adminUids.Count != 0)
         {
             await Clients.Users(adminUids).Client_AdminSupportReportCreated(summary).ConfigureAwait(false);
+        }
+    }
+
+    private async Task NotifyAdminsSupportReportDeleted(SupportReportDeletedDto deleted)
+    {
+        var adminUids = await DbContext.Users.AsNoTracking().Where(u => u.IsAdmin)
+            .Select(u => u.UID).ToListAsync().ConfigureAwait(false);
+        if (adminUids.Count != 0)
+        {
+            await Clients.Users(adminUids).Client_AdminSupportReportDeleted(deleted).ConfigureAwait(false);
         }
     }
 
