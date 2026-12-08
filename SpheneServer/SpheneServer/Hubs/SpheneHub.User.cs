@@ -292,7 +292,8 @@ public partial class SpheneHub
             return;
         }
 
-        var dto = new UserSupporterStyleDto(new UserData(UserUID),
+        var self = await DbContext.Users.AsNoTracking().SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
+        var dto = new UserSupporterStyleDto(self.ToUserData(),
             SupporterStyles.TryGetValue(UserUID, out var style) ? style : null);
         await Clients.Users(pairedUsers).Client_UserSupporterStyleUpdate(dto).ConfigureAwait(false);
     }
@@ -427,9 +428,13 @@ public partial class SpheneHub
         var pairedUsers = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
         if (pairedUsers.Count > 0)
         {
-            var dto = new UserDto(new UserData(user.UID, user.Alias, true, user.DisplayName));
+            var dto = new UserDto(new UserData(user.UID, user.Alias, Utils.Extensions.IsSupporterEffective(user), user.DisplayName));
             await Clients.Users(pairedUsers).Client_UserIdentityUpdated(dto).ConfigureAwait(false);
         }
+
+        // every other simultaneously connected client of the same account needs
+        // the flag too - the hub-call return value only reaches the caller.
+        await Clients.User(user.UID).Client_UserUpdateSupporterStatus(true).ConfigureAwait(false);
         return user.SupporterTrialStartUtc;
     }
 
