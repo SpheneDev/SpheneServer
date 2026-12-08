@@ -31,12 +31,30 @@ public sealed class MutualVisibilityTracker
     /// <param name="isVisible">Whether the reporter sees the target.</param>
     /// <param name="now">Current UTC timestamp.</param>
     /// <returns>Update result containing the DTO to broadcast (if the mutual state changed) and the recipients.</returns>
+    /// <summary>
+    /// How long a positive visibility report remains valid without being reaffirmed.
+    /// Clients in continuous visual contact send keepalive reports; when those stop for
+    /// longer than this window (crash, silent despawn, missed transition), the positive
+    /// state must no longer count or mutual visibility would stick forever.
+    /// </summary>
+    private static readonly TimeSpan VisibilityReportTtl = TimeSpan.FromSeconds(90);
+
+    private static void ExpireStaleReports(MutualVisibilityState state, DateTime now)
+    {
+        if (state.LastSeenA && now - state.LastReportA > VisibilityReportTtl)
+            state.LastSeenA = false;
+        if (state.LastSeenB && now - state.LastReportB > VisibilityReportTtl)
+            state.LastSeenB = false;
+    }
+
     public MutualVisibilityUpdateResult ProcessReport(string reporterUid, string targetUid, bool isVisible, DateTime now)
     {
         var (uidA, uidB) = OrderUids(reporterUid, targetUid);
         var key = BuildKey(uidA, uidB);
 
         var state = _states.GetOrAdd(key, _ => new MutualVisibilityState { UidA = uidA, UidB = uidB });
+
+        ExpireStaleReports(state, now);
 
         if (string.Equals(reporterUid, uidA, StringComparison.Ordinal))
         {
@@ -142,7 +160,9 @@ public sealed class MutualVisibilityTracker
                 !string.Equals(state.UidB, userUid, StringComparison.Ordinal))
                 continue;
 
-            results.Add(new MutualVisibilityDto(new(state.UidA), new(state.UidB), state.IsMutual, now));
+            ExpireStaleReports(state, now);
+            var effectiveMutual = state.IsMutual && state.LastSeenA && state.LastSeenB;
+            results.Add(new MutualVisibilityDto(new(state.UidA), new(state.UidB), effectiveMutual, now));
         }
         return results;
     }

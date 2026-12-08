@@ -1266,11 +1266,22 @@ public partial class SpheneHub
             return;
         }
 
-        // Ensure there is a pair relationship
+        // Ensure there is a pair relationship - either a direct client pair or a shared
+        // syncshell group. Without the group check, reports between users who are only
+        // paired through a syncshell would be silently dropped, making the mutual
+        // visibility handshake impossible for the most common pairing type.
         var pairExists = await DbContext.ClientPairs.AsNoTracking()
             .AnyAsync(p => (p.UserUID == dto.Reporter.UID && p.OtherUserUID == dto.Target.UID) ||
                            (p.UserUID == dto.Target.UID && p.OtherUserUID == dto.Reporter.UID))
             .ConfigureAwait(false);
+        if (!pairExists)
+        {
+            pairExists = await DbContext.GroupPairs.AsNoTracking()
+                .Where(gp => gp.GroupUserUID == dto.Reporter.UID)
+                .AnyAsync(gp => DbContext.GroupPairs.Any(other =>
+                    other.GroupGID == gp.GroupGID && other.GroupUserUID == dto.Target.UID))
+                .ConfigureAwait(false);
+        }
         if (!pairExists)
         {
             _logger.LogCallInfo(SpheneHubLogger.Args("Visibility report ignored - no pair", dto.Reporter.UID, dto.Target.UID));
