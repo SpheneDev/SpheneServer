@@ -389,7 +389,8 @@ public partial class SpheneHub
         var self = await DbContext.Users.SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
 
         await Clients.User(UserUID).Client_GroupSendFullInfo(new GroupFullInfoDto(newGroup.ToGroupData(), self.ToUserData(),
-            newGroup.ToEnum(), initialPrefPermissions.ToEnum(), initialPair.ToEnum(), new(StringComparer.Ordinal)))
+            newGroup.ToEnum(), initialPrefPermissions.ToEnum(), initialPair.ToEnum(), new(StringComparer.Ordinal),
+                StaffState: new SyncshellStaffStateDto([], [])))
             .ConfigureAwait(false);
 
         _logger.LogCallInfo(SpheneHubLogger.Args(gid));
@@ -638,9 +639,11 @@ public partial class SpheneHub
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
         var groupInfos = await DbContext.GroupPairs.Where(u => u.GroupGID == group.GID && (u.IsPinned || u.IsModerator)).ToListAsync().ConfigureAwait(false);
+        var joinStaffState = await GetStaffStateAsync(group.GID).ConfigureAwait(false);
         await Clients.User(joinerUid).Client_GroupSendFullInfo(new GroupFullInfoDto(group.ToGroupData(), group.Owner.ToUserData(),
             group.ToEnum(), preferredPermissions.ToEnum(), newPair.ToEnum(),
-            groupInfos.ToDictionary(u => u.GroupUserUID, u => u.ToEnum(), StringComparer.Ordinal))).ConfigureAwait(false);
+            groupInfos.ToDictionary(u => u.GroupUserUID, u => u.ToEnum(), StringComparer.Ordinal),
+            StaffState: joinStaffState)).ConfigureAwait(false);
 
         var self = DbContext.Users.Single(u => u.UID == joinerUid);
 
@@ -924,6 +927,7 @@ public partial class SpheneHub
 
         var (rosters, memberCounts) = await GetPrivilegedRostersAsync(allGids).ConfigureAwait(false);
         var rosterIdentities = await LoadRosterIdentitiesAsync(rosters).ConfigureAwait(false);
+        var staffStates = await GetStaffStatesAsync(allGids).ConfigureAwait(false);
 
         var preferredPermissions = (await DbContext.GroupPairPreferredPermissions.Where(u => u.UserUID == UserUID).ToListAsync().ConfigureAwait(false))
             .Where(u => groups.Exists(k => string.Equals(k.GroupGID, u.GroupGID, StringComparison.Ordinal)))
@@ -938,13 +942,14 @@ public partial class SpheneHub
                 g.Key.Group.ToEnum(), g.Value.ToEnum(), selfInfo,
                 rosters.TryGetValue(gid, out var roster) ? roster : new(StringComparer.Ordinal),
                 memberCounts.GetValueOrDefault(gid),
-                SliceIdentities(rosters.TryGetValue(gid, out var r) ? r : null, rosterIdentities));
+                SliceIdentities(rosters.TryGetValue(gid, out var r) ? r : null, rosterIdentities),
+                staffStates.GetValueOrDefault(gid));
         }).ToList();
 
         // Shells the caller administers without a live pair join the listing
         // via <see cref="GetStaffOnlyInfosAsync"/>.
         result.AddRange(await GetStaffOnlyInfosAsync(staffOnlyGids, rosters, memberCounts,
-            rosterIdentities).ConfigureAwait(false));
+            rosterIdentities, staffStates).ConfigureAwait(false));
         return result;
     }
 
@@ -957,7 +962,8 @@ public partial class SpheneHub
     private async Task<List<GroupFullInfoDto>> GetStaffOnlyInfosAsync(List<string> staffOnlyGids,
         Dictionary<string, Dictionary<string, GroupPairUserInfo>> rosters,
         Dictionary<string, int> memberCounts,
-        Dictionary<string, UserData> rosterIdentities)
+        Dictionary<string, UserData> rosterIdentities,
+        Dictionary<string, SyncshellStaffStateDto> staffStates)
     {
         var result = new List<GroupFullInfoDto>(staffOnlyGids.Count);
         if (staffOnlyGids.Count == 0) return result;
@@ -970,7 +976,7 @@ public partial class SpheneHub
                 rosters.TryGetValue(group.GID, out var roster) ? roster : new(StringComparer.Ordinal),
                 memberCounts.GetValueOrDefault(group.GID),
                 SliceIdentities(rosters.TryGetValue(group.GID, out var r) ? r : null,
-                    rosterIdentities)));
+                    rosterIdentities), staffStates.GetValueOrDefault(group.GID)));
         }
         return result;
     }
@@ -1034,6 +1040,37 @@ public partial class SpheneHub
         var map = await UserDataByUidAsync(uids).ConfigureAwait(false);
         foreach (var kv in organizerUsers) map.TryAdd(kv.Key, kv.Value);
         return map.Values.ToList();
+    }
+
+    private async Task<SyncshellStaffStateDto> GetStaffStateAsync(string gid)
+    {
+        var states = await GetStaffStatesAsync([gid]).ConfigureAwait(false);
+        return states[gid];
+    }
+
+    /// <summary>Batch-loads the compact staff projection for group snapshots.
+    /// Empty shells still receive an empty state so new servers are
+    /// distinguishable from older servers that simply lack the field.</summary>
+    private async Task<Dictionary<string, SyncshellStaffStateDto>> GetStaffStatesAsync(List<string> gids)
+    {
+        var result = new Dictionary<string, SyncshellStaffStateDto>(StringComparer.Ordinal);
+        if (gids.Count == 0) return result;
+
+        var roles = await DbContext.SyncshellCommunityStaffRoles.AsNoTracking()
+            .Where(r => gids.Contains(r.GroupGID)).ToListAsync().ConfigureAwait(false);
+        var assignments = await DbContext.SyncshellCommunityStaffAssignments.AsNoTracking()
+            .Where(a => gids.Contains(a.GroupGID)).ToListAsync().ConfigureAwait(false);
+
+        foreach (var gid in gids)
+        {
+            var shellRoles = roles.Where(r => string.Equals(r.GroupGID, gid, StringComparison.Ordinal))
+                .OrderBy(r => r.SortOrder).ThenBy(r => r.Id)
+                .Select(MapStaffRole).ToList();
+            var shellAssignments = assignments.Where(a => string.Equals(a.GroupGID, gid, StringComparison.Ordinal))
+                .OrderBy(a => a.Id).Select(MapStaffAssignment).ToList();
+            result[gid] = new SyncshellStaffStateDto(shellRoles, shellAssignments);
+        }
+        return result;
     }
 
     /// <summary>
@@ -1596,9 +1633,11 @@ public partial class SpheneHub
         // Send group info to the new member
         var groupInfos = await DbContext.GroupPairs.Where(u => u.GroupGID == group.GID && (u.IsPinned || u.IsModerator))
             .ToListAsync().ConfigureAwait(false);
+        var invitedStaffState = await GetStaffStateAsync(group.GID).ConfigureAwait(false);
         await Clients.User(userUID).Client_GroupSendFullInfo(new GroupFullInfoDto(group.ToGroupData(), group.Owner.ToUserData(),
             group.ToEnum(), preferredPerms.ToEnum(), newPair.ToEnum(),
-            groupInfos.ToDictionary(u => u.GroupUserUID, u => u.ToEnum(), StringComparer.Ordinal))).ConfigureAwait(false);
+            groupInfos.ToDictionary(u => u.GroupUserUID, u => u.ToEnum(), StringComparer.Ordinal),
+            StaffState: invitedStaffState)).ConfigureAwait(false);
 
         var newUser = await DbContext.Users.SingleAsync(u => u.UID == userUID).ConfigureAwait(false);
         var groupPairs = await DbContext.GroupPairs.Include(p => p.GroupUser)
@@ -3519,6 +3558,7 @@ public partial class SpheneHub
             .SingleOrDefaultAsync(p => p.GroupGID == gid && p.GroupUserUID == uid).ConfigureAwait(false);
         var isStaff = await DbContext.SyncshellCommunityStaffAssignments.AsNoTracking()
             .AnyAsync(a => a.GroupGID == gid && a.UserUID == uid).ConfigureAwait(false);
+        var staffState = await GetStaffStateAsync(gid).ConfigureAwait(false);
         if (selfPair != null || isStaff)
         {
             var (rosters, memberCounts) = await GetPrivilegedRostersAsync([gid]).ConfigureAwait(false);
@@ -3532,14 +3572,14 @@ public partial class SpheneHub
             await Clients.User(uid).Client_GroupSendFullInfo(new GroupFullInfoDto(
                 group.ToGroupData(), group.Owner.ToUserData(), group.ToEnum(), perms, selfInfo,
                 rosters.TryGetValue(gid, out var roster) ? roster : new(StringComparer.Ordinal),
-                memberCounts.GetValueOrDefault(gid))).ConfigureAwait(false);
+                memberCounts.GetValueOrDefault(gid), StaffState: staffState)).ConfigureAwait(false);
         }
 
         // Always invalidate the affected user's community cache - a demoted
         // user's cached staff projection must be refetched, not linger.
         await Clients.User(uid)
             .Client_CommunityChanged(new CommunityChangedDto(new GroupData(gid),
-                SyncshellCommunitySection.Staff, null)).ConfigureAwait(false);
+                SyncshellCommunitySection.Staff, null, StaffState: staffState)).ConfigureAwait(false);
     }
 
     private async Task PushCommunityChangedAsync(string gid, SyncshellCommunitySection? section = null, long? contentId = null, bool reactionsOnly = false, int? reactionTargetKind = null, long? reactionTargetId = null)
@@ -3553,8 +3593,11 @@ public partial class SpheneHub
             .Where(a => a.GroupGID == gid).Select(a => a.UserUID).ToListAsync().ConfigureAwait(false);
         var audience = memberUids.Union(staffUids, StringComparer.Ordinal).ToList();
         if (audience.Count == 0) return;
+        var staffState = section == SyncshellCommunitySection.Staff
+            ? await GetStaffStateAsync(gid).ConfigureAwait(false)
+            : null;
         await Clients.Users(audience)
-            .Client_CommunityChanged(new CommunityChangedDto(new GroupData(gid), section, contentId, reactionsOnly, reactionTargetKind, reactionTargetId)).ConfigureAwait(false);
+            .Client_CommunityChanged(new CommunityChangedDto(new GroupData(gid), section, contentId, reactionsOnly, reactionTargetKind, reactionTargetId, staffState)).ConfigureAwait(false);
     }
 
     private async Task<bool> DeleteCommunityItem<TEntity>(SyncshellCommunityItemDeleteDto dto,
