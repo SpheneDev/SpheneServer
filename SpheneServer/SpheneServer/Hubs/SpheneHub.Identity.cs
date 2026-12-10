@@ -15,7 +15,6 @@ namespace SpheneServer.Hubs;
 public partial class SpheneHub
 {
     private static readonly Regex _aliasValidationRegex = new(Constants.AliasValidationPattern, RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex _displayNameControlCharsRegex = new(@"\p{C}+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly TimeSpan _aliasRenameCooldown = TimeSpan.FromDays(Constants.AliasRenameCooldownDays);
 
     private static string NormalizeAlias(string? alias)
@@ -124,22 +123,12 @@ public partial class SpheneHub
         _logger.LogCallInfo(SpheneHubLogger.Args(displayName));
 
         var user = await DbContext.Users.SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
-        var normalized = NormalizeDisplayName(displayName);
+        var normalized = DisplayNameNormalizer.Normalize(displayName);
         if (string.Equals(user.DisplayName, normalized, StringComparison.Ordinal)) return;
 
         user.DisplayName = normalized;
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
         await PushIdentityUpdateToPairedUsersAsync(user).ConfigureAwait(false);
-    }
-
-    private static string? NormalizeDisplayName(string? displayName)
-    {
-        var trimmed = _displayNameControlCharsRegex.Replace(displayName?.Trim() ?? string.Empty, string.Empty);
-        if (trimmed.Length > Constants.DisplayNameMaxLength)
-        {
-            trimmed = trimmed[..Constants.DisplayNameMaxLength];
-        }
-        return trimmed.Length == 0 ? null : trimmed;
     }
 
     /// <summary>

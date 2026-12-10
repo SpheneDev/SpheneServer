@@ -2587,8 +2587,8 @@ namespace SpheneServer.Migrations
                         .HasColumnName("alias_changed_at");
 
                     b.Property<string>("DisplayName")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
+                        .HasMaxLength(25)
+                        .HasColumnType("character varying(25)")
                         .HasColumnName("display_name");
 
                     b.Property<bool>("GifBetaEnabled")

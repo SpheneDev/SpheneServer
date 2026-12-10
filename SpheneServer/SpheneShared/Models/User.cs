@@ -1,3 +1,4 @@
+using Sphene.API.Data;
 using System.ComponentModel.DataAnnotations;
 
 namespace SpheneShared.Models;
@@ -32,7 +33,7 @@ public class User
     [MaxLength(15)]
     public string Alias { get; set; }
 
-    [MaxLength(64)]
+    [MaxLength(Constants.DisplayNameMaxLength)]
     public string? DisplayName { get; set; }
 
     public DateTime? AliasChangedAt { get; set; }
