@@ -1713,11 +1713,13 @@ namespace SpheneServer.Migrations
                         .HasColumnName("client_generated_at_utc");
 
                     b.Property<string>("ClientVersion")
+                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("client_version");
 
                     b.Property<byte[]>("CompressedPayload")
+                        .IsRequired()
                         .HasColumnType("bytea")
                         .HasColumnName("compressed_payload");
 
@@ -1726,6 +1728,7 @@ namespace SpheneServer.Migrations
                         .HasColumnName("compressed_size_bytes");
 
                     b.Property<string>("Compression")
+                        .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)")
                         .HasColumnName("compression");
@@ -1739,16 +1742,19 @@ namespace SpheneServer.Migrations
                         .HasColumnName("format_version");
 
                     b.Property<string>("PayloadHashSha256")
+                        .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("payload_hash_sha256");
 
                     b.Property<string>("ReferenceCode")
+                        .IsRequired()
                         .HasMaxLength(24)
                         .HasColumnType("character varying(24)")
                         .HasColumnName("reference_code");
 
                     b.Property<string>("ReporterUID")
+                        .IsRequired()
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
                         .HasColumnName("reporter_uid");
@@ -3748,6 +3754,7 @@ namespace SpheneServer.Migrations
                         .WithMany()
                         .HasForeignKey("ReporterUID")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
                         .HasConstraintName("fk_support_reports_users_reporter_uid");
 
                     b.Navigation("Reporter");
