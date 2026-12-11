@@ -81,7 +81,7 @@ public partial class SpheneHub
                 (u, p) => new
                 {
                     u.UID, u.Alias, u.DisplayName, p.IsNSFW, p.ProfileImageMediaHash,
-                    p.ProfileVisibility,
+                    p.ProfileVisibility, p.ProfileAudience,
                 })
             .Where(r => r.UID != UserUID && !blocked.Contains(r.UID))
             .OrderBy(r => r.DisplayName ?? r.Alias ?? r.UID)
@@ -95,12 +95,13 @@ public partial class SpheneHub
             .Select(f => f.TargetUID).ToListAsync().ConfigureAwait(false))
             .ToHashSet(StringComparer.Ordinal);
 
-        // HideProfilePicture seals the avatar hash the same way it seals the
-        // base64 on the detail read - the mask is per-profile, not per-field.
+        // The avatar only ships when its section tier is Everyone - hidden
+        // and friends-only pictures both fall back to the placeholder.
         return rows.Select(r => new PublicProfileSummaryDto(
             new UserData(r.UID, r.Alias, false, r.DisplayName),
-            ((ProfileVisibility)r.ProfileVisibility).HasFlag(ProfileVisibility.HideProfilePicture)
-                ? null : r.ProfileImageMediaHash,
+            ProfileAudience.GetTier(r.ProfileVisibility, r.ProfileAudience,
+                    ProfileVisibility.HideProfilePicture) == ProfileAudienceTier.Everyone
+                ? r.ProfileImageMediaHash : null,
             r.IsNSFW, following.Contains(r.UID))).ToList();
     }
 
@@ -113,11 +114,14 @@ public partial class SpheneHub
         var profile = await LoadPublicTargetAsync(uid).ConfigureAwait(false);
         if (profile == null) return null;
 
-        // The public view shows exactly what a stranger sees - the field mask
-        // applies without a self bypass; the owner reads the full record
-        // through UserGetProfile instead.
-        var vis = (ProfileVisibility)profile.ProfileVisibility;
-        var visible = (ProfileVisibility flag) => !vis.HasFlag(flag);
+        // The public view shows exactly what a stranger sees - a section
+        // ships only when its audience tier is Everyone; hidden and
+        // friends-only sections are stripped identically. The owner reads
+        // the full record through UserGetProfile instead.
+        var vis = profile.ProfileVisibility;
+        var aud = profile.ProfileAudience;
+        var visible = (ProfileVisibility flag)
+            => ProfileAudience.GetTier(vis, aud, flag) == ProfileAudienceTier.Everyone;
 
         var now = DateTime.UtcNow;
         List<UserProfileBlogPostDto> chronicles = [];
@@ -148,13 +152,43 @@ public partial class SpheneHub
             .AnyAsync(f => f.FollowerUID == UserUID && f.TargetUID == uid)
             .ConfigureAwait(false);
 
+        List<UserProfileGalleryImageDto>? gallery = null;
+        List<UserProfileGalleryAlbumDto>? albums = null;
+        if (visible(ProfileVisibility.HideGallery))
+        {
+            var images = await DbContext.UserProfileGalleryImages.AsNoTracking()
+                .Where(g => g.UserUID == uid)
+                .OrderBy(g => g.SortOrder).ThenByDescending(g => g.CreatedAt)
+                .Select(g => new { g.Id, g.ImageBase64, g.FileName,
+                    g.ContentType, g.Size, g.Caption, g.SortOrder, g.CreatedAt,
+                    g.AlbumId })
+                .ToListAsync().ConfigureAwait(false);
+            var likeData = await GetProfileGalleryLikeData(
+                images.Select(g => g.Id).ToList()).ConfigureAwait(false);
+            gallery = images.Select(g => new UserProfileGalleryImageDto(g.Id,
+                g.ImageBase64, g.FileName, g.ContentType, g.Size, g.Caption,
+                g.SortOrder, g.CreatedAt, g.AlbumId,
+                likeData.Counts.GetValueOrDefault(g.Id),
+                likeData.Mine.Contains(g.Id))).ToList();
+            albums = await DbContext.UserProfileGalleryAlbums.AsNoTracking()
+                .Where(a => a.UserUID == uid)
+                .OrderBy(a => a.SortOrder).ThenBy(a => a.CreatedAt)
+                .Select(a => new UserProfileGalleryAlbumDto(a.Id, a.Name,
+                    a.SortOrder, a.Images.Count))
+                .ToListAsync().ConfigureAwait(false);
+        }
+
         return new PublicProfileDto(
             profile.User.ToUserData(), profile.IsNSFW,
             visible(ProfileVisibility.HideProfilePicture) ? profile.Base64ProfileImage : null,
             visible(ProfileVisibility.HideBanner) ? profile.Base64BannerImage : null,
             visible(ProfileVisibility.HideDescription) ? profile.UserDescription : null,
             visible(ProfileVisibility.HideTags) ? profile.ProfileTags : null,
-            following, chronicles);
+            following, chronicles,
+            visible(ProfileVisibility.HideStatusMessage) ? profile.StatusMessage : null,
+            visible(ProfileVisibility.HideLinks)
+                ? DeserializeJson<List<UserProfileLinkDto>>(profile.LinksJson) : null,
+            gallery, albums);
     }
 
     [Authorize(Policy = "Identified")]
@@ -423,7 +457,7 @@ public partial class SpheneHub
 
     /// <summary>Followed targets currently allowed to contribute to the
     /// caller's Following feed - sharing on, not disabled/flagged, blog
-    /// section not field-hidden, no block in either direction.</summary>
+    /// section at the Everyone audience tier, no block in either direction.</summary>
     private async Task<List<string>> FollowingAuthorUidsAsync()
     {
         var blocked = await CallerBlockSetAsync().ConfigureAwait(false);
@@ -431,7 +465,8 @@ public partial class SpheneHub
             .Where(f => f.FollowerUID == UserUID)
             .Join(DbContext.UserProfileData.AsNoTracking()
                 .Where(p => p.PublicProfileOptIn && !p.ProfileDisabled && !p.FlaggedForReport
-                    && (p.ProfileVisibility & (int)ProfileVisibility.HideBlog) == 0),
+                    && (p.ProfileVisibility & (int)ProfileVisibility.HideBlog) == 0
+                    && (p.ProfileAudience & (int)ProfileVisibility.HideBlog) != 0),
                 f => f.TargetUID, p => p.UserUID, (f, p) => f.TargetUID)
             .Where(u => !blocked.Contains(u))
             .ToListAsync().ConfigureAwait(false);

@@ -453,7 +453,28 @@ public partial class SpheneHub
 
         if (!allUserPairs.Contains(requestedUid, StringComparer.Ordinal) && !string.Equals(requestedUid, UserUID, StringComparison.Ordinal))
         {
-            return new UserProfileDto(user.User, false, null, null, "Due to the pause status you cannot access this users profile.");
+            // Strangers get the Everyone-tier projection of an opted-in
+            // public profile - same masking the public page applies, so
+            // feed rows and comments resolve real avatars/names/bios.
+            // Anything else stays indistinguishable from a paused profile.
+            var publicData = await LoadPublicTargetAsync(requestedUid).ConfigureAwait(false);
+            if (publicData == null)
+            {
+                return new UserProfileDto(user.User, false, null, null,
+                    "Due to the pause status you cannot access this users profile.");
+            }
+            var pub = (ProfileVisibility flag)
+                => ProfileAudience.GetTier(publicData.ProfileVisibility,
+                    publicData.ProfileAudience, flag) == ProfileAudienceTier.Everyone;
+            return new UserProfileDto(publicData.User.ToUserData(), false, publicData.IsNSFW,
+                pub(ProfileVisibility.HideProfilePicture) ? publicData.Base64ProfileImage : null,
+                pub(ProfileVisibility.HideDescription) ? publicData.UserDescription : null,
+                pub(ProfileVisibility.HideStatusMessage) ? publicData.StatusMessage : null,
+                pub(ProfileVisibility.HideTags) ? publicData.ProfileTags : null,
+                pub(ProfileVisibility.HideBanner) ? publicData.Base64BannerImage : null,
+                Theme: null, Visibility: 0, RowImageBase64: null,
+                Links: pub(ProfileVisibility.HideLinks)
+                    ? DeserializeJson<List<UserProfileLinkDto>>(publicData.LinksJson) : null);
         }
 
         var data = await DbContext.UserProfileData.Include(u => u.User).SingleOrDefaultAsync(u => u.UserUID == requestedUid).ConfigureAwait(false);
@@ -477,7 +498,8 @@ public partial class SpheneHub
             Utils.Extensions.IsSupporterEffective(data.User) ? data.Base64RowImage : null,
             show(ProfileVisibility.HideLinks)
                 ? DeserializeJson<List<UserProfileLinkDto>>(data.LinksJson) : null,
-            PublicProfile: isSelf ? data.PublicProfileOptIn : null);
+            PublicProfile: isSelf ? data.PublicProfileOptIn : null,
+            Audience: isSelf ? data.ProfileAudience : null);
     }
 
     /// <summary>
@@ -1330,7 +1352,14 @@ public partial class SpheneHub
         DbContext.ClientPairs.Remove(callerPair);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        // Diagnose: the reverse direction (they still pair us) survives this
+        // call by design and is what resurfaces on the caller's list as an
+        // inbound one-sided pair on the next login.
+        var reverseRemains = await DbContext.ClientPairs.AsNoTracking()
+            .AnyAsync(p => p.UserUID == dto.User.UID && p.OtherUserUID == UserUID)
+            .ConfigureAwait(false);
+        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success",
+            "ReversePairRemains=" + reverseRemains));
 
         await Clients.User(UserUID).Client_UserRemoveClientPair(dto).ConfigureAwait(false);
 
@@ -1471,93 +1500,12 @@ public partial class SpheneHub
 
         if (existingData != null)
         {
-            if (string.Equals("", dto.ProfilePictureBase64, StringComparison.OrdinalIgnoreCase))
-            {
-                existingData.Base64ProfileImage = null;
-            }
-            else if (dto.ProfilePictureBase64 != null)
-            {
-                existingData.Base64ProfileImage = dto.ProfilePictureBase64;
-            }
-
-            if (dto.IsNSFW != null)
-            {
-                existingData.IsNSFW = dto.IsNSFW.Value;
-            }
-
-            if (dto.Description != null)
-            {
-                existingData.UserDescription = dto.Description;
-            }
-
-            if (dto.StatusMessage != null)
-            {
-                existingData.StatusMessage = dto.StatusMessage;
-            }
-
-            if (dto.Tags != null)
-            {
-                existingData.ProfileTags = dto.Tags;
-            }
-
-            if (string.Equals("", dto.BannerImageBase64, StringComparison.OrdinalIgnoreCase))
-            {
-                existingData.Base64BannerImage = null;
-            }
-            else if (dto.BannerImageBase64 != null)
-            {
-                existingData.Base64BannerImage = dto.BannerImageBase64;
-            }
-
-            if (dto.Theme != null)
-            {
-                existingData.ProfileTheme = Utils.Extensions
-                    .NormalizeThemeForSupporter(dto.Theme, effectiveSupporter);
-            }
-
-            if (dto.Visibility != null)
-            {
-                existingData.ProfileVisibility = dto.Visibility.Value & 0xFF;
-            }
-
-            if (dto.Links != null)
-            {
-                existingData.LinksJson = SerializeJson(dto.Links);
-            }
-
-            if (dto.PublicProfile != null)
-            {
-                existingData.PublicProfileOptIn = dto.PublicProfile.Value;
-            }
-
-            if (string.Equals("", dto.RowImageBase64, StringComparison.OrdinalIgnoreCase))
-            {
-                existingData.Base64RowImage = null;
-            }
-            else if (dto.RowImageBase64 != null)
-            {
-                existingData.Base64RowImage = dto.RowImageBase64;
-            }
+            ApplyProfilePatch(existingData, dto, effectiveSupporter);
         }
         else
         {
-            UserProfileData userProfileData = new()
-            {
-                UserUID = dto.User.UID,
-                Base64ProfileImage = dto.ProfilePictureBase64 ?? null,
-                UserDescription = dto.Description ?? null,
-                StatusMessage = dto.StatusMessage ?? null,
-                ProfileTags = dto.Tags ?? null,
-                Base64BannerImage = dto.BannerImageBase64 ?? null,
-                Base64RowImage = dto.RowImageBase64 ?? null,
-                ProfileTheme = Utils.Extensions
-                    .NormalizeThemeForSupporter(dto.Theme, effectiveSupporter),
-                ProfileVisibility = (dto.Visibility ?? 0) & 0x1F,
-                IsNSFW = dto.IsNSFW ?? false,
-                PublicProfileOptIn = dto.PublicProfile ?? false
-            };
-
-            await DbContext.UserProfileData.AddAsync(userProfileData).ConfigureAwait(false);
+            await DbContext.UserProfileData.AddAsync(
+                NewUserProfileData(dto, effectiveSupporter)).ConfigureAwait(false);
         }
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
@@ -1575,6 +1523,103 @@ public partial class SpheneHub
         await Clients.Users(pairs.Select(p => p.Key)).Client_UserUpdateProfile(new(dto.User)).ConfigureAwait(false);
         await Clients.Caller.Client_UserUpdateProfile(new(dto.User)).ConfigureAwait(false);
     }
+
+    /// <summary>Patch semantics on the update path: a non-null dto field
+    /// overwrites the stored value; empty-string image fields clear.</summary>
+    private static void ApplyProfilePatch(UserProfileData existingData,
+        UserProfileDto dto, bool effectiveSupporter)
+    {
+        if (string.Equals("", dto.ProfilePictureBase64, StringComparison.OrdinalIgnoreCase))
+        {
+            existingData.Base64ProfileImage = null;
+        }
+        else if (dto.ProfilePictureBase64 != null)
+        {
+            existingData.Base64ProfileImage = dto.ProfilePictureBase64;
+        }
+
+        if (dto.IsNSFW != null)
+        {
+            existingData.IsNSFW = dto.IsNSFW.Value;
+        }
+
+        if (dto.Description != null)
+        {
+            existingData.UserDescription = dto.Description;
+        }
+
+        if (dto.StatusMessage != null)
+        {
+            existingData.StatusMessage = dto.StatusMessage;
+        }
+
+        if (dto.Tags != null)
+        {
+            existingData.ProfileTags = dto.Tags;
+        }
+
+        if (string.Equals("", dto.BannerImageBase64, StringComparison.OrdinalIgnoreCase))
+        {
+            existingData.Base64BannerImage = null;
+        }
+        else if (dto.BannerImageBase64 != null)
+        {
+            existingData.Base64BannerImage = dto.BannerImageBase64;
+        }
+
+        if (dto.Theme != null)
+        {
+            existingData.ProfileTheme = Utils.Extensions
+                .NormalizeThemeForSupporter(dto.Theme, effectiveSupporter);
+        }
+
+        if (dto.Visibility != null)
+        {
+            existingData.ProfileVisibility = dto.Visibility.Value & 0xFF;
+        }
+
+        if (dto.Links != null)
+        {
+            existingData.LinksJson = SerializeJson(dto.Links);
+        }
+
+        if (dto.PublicProfile != null)
+        {
+            existingData.PublicProfileOptIn = dto.PublicProfile.Value;
+        }
+
+        if (dto.Audience != null)
+        {
+            existingData.ProfileAudience = dto.Audience.Value & 0xFF;
+        }
+
+        if (string.Equals("", dto.RowImageBase64, StringComparison.OrdinalIgnoreCase))
+        {
+            existingData.Base64RowImage = null;
+        }
+        else if (dto.RowImageBase64 != null)
+        {
+            existingData.Base64RowImage = dto.RowImageBase64;
+        }
+    }
+
+    private static UserProfileData NewUserProfileData(UserProfileDto dto,
+        bool effectiveSupporter) => new()
+    {
+        UserUID = dto.User.UID,
+        Base64ProfileImage = dto.ProfilePictureBase64 ?? null,
+        UserDescription = dto.Description ?? null,
+        StatusMessage = dto.StatusMessage ?? null,
+        ProfileTags = dto.Tags ?? null,
+        Base64BannerImage = dto.BannerImageBase64 ?? null,
+        Base64RowImage = dto.RowImageBase64 ?? null,
+        ProfileTheme = Utils.Extensions
+            .NormalizeThemeForSupporter(dto.Theme, effectiveSupporter),
+        ProfileVisibility = (dto.Visibility ?? 0) & 0xFF,
+        IsNSFW = dto.IsNSFW ?? false,
+        PublicProfileOptIn = dto.PublicProfile ?? false,
+        ProfileAudience = (dto.Audience ?? ProfileAudience.AllSections) & 0xFF
+    };
 
     [GeneratedRegex(@"^([a-z0-9_ '+&,\.\-\{\}]+\/)+([a-z0-9_ '+&,\.\-\{\}]+\.[a-z]{3,4})$", RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.ECMAScript)]
     private static partial Regex GamePathRegex();

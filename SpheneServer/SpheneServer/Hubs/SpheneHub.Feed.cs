@@ -202,13 +202,9 @@ public partial class SpheneHub
         var isSelf = string.Equals(targetUid, UserUID, StringComparison.Ordinal);
         var profile = await DbContext.UserProfileData.AsNoTracking()
             .Where(p => p.UserUID == targetUid)
-            .Select(p => new { p.ProfileDisabled, p.FlaggedForReport, p.ProfileVisibility })
+            .Select(p => new { p.ProfileDisabled, p.FlaggedForReport,
+                p.ProfileVisibility, p.ProfileAudience, p.PublicProfileOptIn })
             .SingleOrDefaultAsync().ConfigureAwait(false);
-        // Self bypasses the profile gate - BlogTargetAclAsync returns before
-        // the profile check, so own blogs always show on the own profile.
-        var profileSealed = !isSelf
-            && (profile == null || profile.ProfileDisabled || profile.FlaggedForReport
-                || (profile.ProfileVisibility & (int)ProfileVisibility.HideBlog) != 0);
 
         var gids = await DbContext.GroupPairs.AsNoTracking()
             .Where(gp => gp.GroupUserUID == UserUID)
@@ -216,6 +212,20 @@ public partial class SpheneHub
         var gidSet = gids.ToHashSet(StringComparer.Ordinal);
         var related = new HashSet<string>(await GetAllPairedUnpausedUsers()
             .ConfigureAwait(false), StringComparer.Ordinal);
+
+        // Self bypasses the profile gate - BlogTargetAclAsync returns before
+        // the profile check, so own blogs always show on the own profile.
+        // Strangers additionally need an opted-in profile whose Chronicles
+        // section sits at the Everyone tier - otherwise profile activity
+        // would leak public-scope posts of a non-public profile.
+        var blogPublic = profile is { PublicProfileOptIn: true }
+            && ProfileAudience.GetTier(profile.ProfileVisibility,
+                profile.ProfileAudience, ProfileVisibility.HideBlog)
+                == ProfileAudienceTier.Everyone;
+        var profileSealed = !isSelf
+            && (profile == null || profile.ProfileDisabled || profile.FlaggedForReport
+                || (profile.ProfileVisibility & (int)ProfileVisibility.HideBlog) != 0
+                || (!related.Contains(targetUid) && !blogPublic));
 
         var take = Math.Clamp(dto.Take, 1, FeedPageSizeMax);
         var cursor = DecodeFeedCursor(dto.Cursor);

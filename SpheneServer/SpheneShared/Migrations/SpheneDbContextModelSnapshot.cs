@@ -3101,6 +3101,12 @@ namespace SpheneServer.Migrations
                         .HasColumnType("text")
                         .HasColumnName("links_json");
 
+                    b.Property<int>("ProfileAudience")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(255)
+                        .HasColumnName("profile_audience");
+
                     b.Property<bool>("ProfileDisabled")
                         .HasColumnType("boolean")
                         .HasColumnName("profile_disabled");

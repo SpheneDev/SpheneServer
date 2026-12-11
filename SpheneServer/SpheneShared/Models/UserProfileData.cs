@@ -38,6 +38,13 @@ public class UserProfileData
     // follow this profile. Deliberately separate from the field mask.
     public bool PublicProfileOptIn { get; set; }
 
+    // Per-section audience mask at ProfileVisibility flag positions: bit
+    // set = the section is shared with signed-in strangers (Everyone tier).
+    // Sections with neither a hide nor an audience bit stay friends-only.
+    // Defaults to all-ones so an opt-in keeps the historic meaning
+    // "everything not hidden is public".
+    public int ProfileAudience { get; set; } = 0xFF;
+
     public string? LinksJson { get; set; }
 
     [Required]

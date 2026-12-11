@@ -729,11 +729,19 @@ public partial class SpheneHub
                 : CommunityCommentService.ModerationScope.None);
         }
 
+        var paired = await IsPairedWithAsync(post.UserUID).ConfigureAwait(false);
+        // A Public-scope post only reaches strangers when the author opted in
+        // AND shares the Chronicles section at the Everyone tier - the post
+        // scope can narrow its own audience but never widen past the section.
+        var blogPublic = profile.PublicProfileOptIn
+            && ProfileAudience.GetTier(profile.ProfileVisibility,
+                profile.ProfileAudience, ProfileVisibility.HideBlog)
+                == ProfileAudienceTier.Everyone;
         var visible = PublishingService.IsVisible(post.Status, post.ScheduledForUtc, DateTime.UtcNow)
             && post.VisibilityScope switch
             {
-                (int)BlogVisibilityScope.Public => true,
-                (int)BlogVisibilityScope.Pairs => await IsPairedWithAsync(post.UserUID).ConfigureAwait(false),
+                (int)BlogVisibilityScope.Public => paired || blogPublic,
+                (int)BlogVisibilityScope.Pairs => paired,
                 _ => false,
             };
         var canWrite = visible && !post.CommentsLocked;

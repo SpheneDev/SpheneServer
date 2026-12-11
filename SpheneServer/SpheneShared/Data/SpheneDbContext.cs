@@ -161,6 +161,10 @@ public class SpheneDbContext : DbContext
         mb.Entity<GroupTempInvite>().HasIndex(c => c.Invite);
         mb.Entity<UserProfileData>().ToTable("user_profile_data");
         mb.Entity<UserProfileData>().HasKey(c => c.UserUID);
+        // Existing profiles keep the historic opt-in meaning "everything not
+        // hidden is public" - strangers only reach a section when its bit is
+        // cleared here, so the column starts fully open.
+        mb.Entity<UserProfileData>().Property(c => c.ProfileAudience).HasDefaultValue(0xFF);
         mb.Entity<UserProfileGalleryImage>().ToTable("user_profile_gallery_images");
         mb.Entity<UserProfileGalleryImage>().HasIndex(g => g.UserUID);
         mb.Entity<UserProfileGalleryImage>().HasOne(g => g.Album).WithMany(a => a.Images)
