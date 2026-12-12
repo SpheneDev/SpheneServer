@@ -65,9 +65,12 @@ public static class CommunityCommentService
 
     /// <summary>
     /// Creates a root comment or reply. <paramref name="replyToId"/> &gt; 0
-    /// resolves to the thread root - replying to a reply flattens onto its
-    /// root (depth-2). The root must exist, be a root row and belong to the
-    /// same target - anything else is rejected (requirement 1).
+    /// is the anchor the author actually answered - it lands on
+    /// <see cref="CommunityComment.ParentId"/> verbatim while
+    /// <see cref="CommunityComment.RootId"/> receives the depth-0 ancestor,
+    /// so replies-to-replies keep their attribution but still page flat.
+    /// The root must exist, be a root row and belong to the same target -
+    /// anything else is rejected (requirement 1).
     /// <paramref name="lockedOverride"/> lets staff/owners write past a
     /// thread lock; the caller resolves that via ACL.
     /// </summary>
@@ -116,7 +119,10 @@ public static class CommunityCommentService
                 GroupGID = groupGid,
                 OwnerUid = ownerUid,
                 AuthorUid = authorUid,
-                ParentId = rootId,
+                // ParentId keeps the comment actually answered - replies to
+                // replies render with attribution while RootId still flattens
+                // them under the depth-0 ancestor for keyset paging.
+                ParentId = replyToId,
                 RootId = rootId,
                 Body = plain,
                 State = (int)CommentState.Visible,

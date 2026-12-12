@@ -4,9 +4,12 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace SpheneShared.Models;
 
 /// <summary>One comment on community news / events / personal blog posts.
-/// Threading: depth-2 - roots have <see cref="ParentId"/>==null AND
-/// <see cref="RootId"/>==null; replies carry both (root_id always points at the
-/// depth-0 ancestor, enabling flat keyset paging per thread).</summary>
+/// Threading: depth-2 display - roots have <see cref="ParentId"/>==null AND
+/// <see cref="RootId"/>==null; replies carry both, where <see cref="ParentId"/>
+/// is the comment actually answered (attribution) and <see cref="RootId"/>
+/// always points at the depth-0 ancestor (flat keyset paging per thread).
+/// Legacy rows predate the split and carry ParentId==RootId - they render as
+/// direct root replies, matching the old flat look.</summary>
 public class CommunityComment
 {
     [Key]
@@ -32,8 +35,10 @@ public class CommunityComment
     public string AuthorUid { get; set; } = string.Empty;
     public User Author { get; set; } = null!;
 
-    /// <summary>Reply parent - null on roots. Self-FK, Restrict: comments are
-    /// never hard-deleted (tombstones), so no cascade needed.</summary>
+    /// <summary>The comment actually answered - null on roots. For replies to
+    /// replies this differs from <see cref="RootId"/>: the attribution target.
+    /// Self-FK, Restrict: comments are never hard-deleted (tombstones), so no
+    /// cascade needed.</summary>
     public long? ParentId { get; set; }
     public CommunityComment? Parent { get; set; }
 
