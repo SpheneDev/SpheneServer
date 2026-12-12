@@ -147,7 +147,7 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
     public async Task<ConnectionDto> GetConnectionDto()
     {
         _logger.LogCallInfo();
-        _logger.LogCallWarning(SpheneHubLogger.Args("[DEBUG] FileServerAddress value: " + (_fileServerAddress?.ToString() ?? "NULL")));
+        _logger.LogCallDebug(SpheneHubLogger.Args("FileServerAddress value: " + (_fileServerAddress?.ToString() ?? "NULL")));
 
         _SpheneMetrics.IncCounter(MetricsAPI.CounterInitializedConnections);
 

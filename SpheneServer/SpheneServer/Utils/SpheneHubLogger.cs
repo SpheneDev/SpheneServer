@@ -25,6 +25,12 @@ public class SpheneHubLogger
         _logger.LogInformation("{uid}:{method}{args}", _hub.UserUID, methodName, formattedArgs);
     }
 
+    public void LogCallDebug(object[] args = null, [CallerMemberName] string methodName = "")
+    {
+        string formattedArgs = args != null && args.Length != 0 ? "|" + string.Join(":", args) : string.Empty;
+        _logger.LogDebug("{uid}:{method}{args}", _hub.UserUID, methodName, formattedArgs);
+    }
+
     public void LogCallWarning(object[] args = null, [CallerMemberName] string methodName = "")
     {
         string formattedArgs = args != null && args.Length != 0 ? "|" + string.Join(":", args) : string.Empty;

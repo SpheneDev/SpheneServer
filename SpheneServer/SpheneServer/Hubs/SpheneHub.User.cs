@@ -1306,7 +1306,7 @@ public partial class SpheneHub
         }
         if (!pairExists)
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("Visibility report ignored - no pair", dto.Reporter.UID, dto.Target.UID));
+            _logger.LogCallDebug(SpheneHubLogger.Args("Visibility report ignored - no pair", dto.Reporter.UID, dto.Target.UID));
             return;
         }
 
@@ -1330,7 +1330,7 @@ public partial class SpheneHub
         }
         else
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("Visibility report processed", dto.Reporter.UID, dto.Target.UID));
+            _logger.LogCallDebug(SpheneHubLogger.Args("Visibility report processed", dto.Reporter.UID, dto.Target.UID));
         }
     }
 

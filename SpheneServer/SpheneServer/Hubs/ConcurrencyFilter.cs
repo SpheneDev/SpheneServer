@@ -73,35 +73,33 @@ public sealed class ConcurrencyFilter : IHubFilter, IDisposable
         // Create a timeout cancellation token (30 seconds for hub methods)
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var combinedCts = CancellationTokenSource.CreateLinkedTokenSource(
-            invocationContext.Context.ConnectionAborted, 
+            invocationContext.Context.ConnectionAborted,
             timeoutCts.Token);
-        
-        var lease = await _limiter.AcquireAsync(1, combinedCts.Token).ConfigureAwait(false);
-        
+
         try
         {
-            if (!lease.IsAcquired)
+            var lease = await _limiter.AcquireAsync(1, combinedCts.Token).ConfigureAwait(false);
+            try
             {
-                throw new HubException("Concurrency limit exceeded. Try again later.");
+                if (!lease.IsAcquired)
+                {
+                    throw new HubException("Concurrency limit exceeded. Try again later.");
+                }
+
+                return await next(invocationContext).ConfigureAwait(false);
             }
-            
-            return await next(invocationContext).ConfigureAwait(false);
+            finally
+            {
+                lease.Dispose();
+            }
         }
-        catch (OperationCanceledException ex) when (timeoutCts.Token.IsCancellationRequested)
+        catch (OperationCanceledException) when (invocationContext.Context.ConnectionAborted.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (timeoutCts.Token.IsCancellationRequested)
         {
             throw new HubException($"Hub method '{invocationContext.HubMethodName}' timed out after 30 seconds.");
-        }
-        catch (OperationCanceledException ex) when (invocationContext.Context.ConnectionAborted.IsCancellationRequested)
-        {
-            throw new TaskCanceledException("Operation was cancelled due to connection closure.", ex);
-        }
-        catch (OperationCanceledException ex)
-        {
-            throw new TaskCanceledException("Operation was cancelled.", ex);
-        }
-        finally
-        {
-            lease.Dispose();
         }
     }
 
