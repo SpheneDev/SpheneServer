@@ -22,7 +22,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellPublishingPolicyDto> GroupGetPublishingPolicy(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID).ConfigureAwait(false);
         var isStaff = isMember || await IsCommunityStaff(dto.Group.GID).ConfigureAwait(false);
@@ -40,7 +40,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetPublishingPolicy(SyncshellPublishingPolicyDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageSettings).ConfigureAwait(false)) return false;
 
@@ -73,7 +73,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellNewsPostDto?> GroupSubmitCommunityNews(SyncshellNewsPostUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID).ConfigureAwait(false);
         if (!isMember) return null;
@@ -200,7 +200,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDecideCommunityNews(CommunityReviewDecisionDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var hasRights = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageNews)
             .ConfigureAwait(false);
@@ -251,7 +251,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<CommunityReviewQueueDto> GroupGetCommunityReviewQueue(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var canNews = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageNews)
             .ConfigureAwait(false);
@@ -313,7 +313,7 @@ public partial class SpheneHub
     public async Task<SyncshellGalleryImageDto?> GroupSubmitCommunityGalleryImage(
         SyncshellGalleryImageUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID).ConfigureAwait(false);
         if (!isMember) return null;
@@ -390,7 +390,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDecideCommunityGalleryImage(CommunityReviewDecisionDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var hasRights = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageGallery)
             .ConfigureAwait(false);
@@ -440,7 +440,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<EntityCardDto>> EntityResolveReferences(List<string> tokens)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
         if (tokens.Count == 0) return [];
 
         var allPaired = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
@@ -466,7 +466,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<CommunityMediaUploadInfoDto> GroupGetCommunityMediaUploadInfo(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID).ConfigureAwait(false);
         if (!isMember && !await IsCommunityStaff(dto.Group.GID).ConfigureAwait(false))

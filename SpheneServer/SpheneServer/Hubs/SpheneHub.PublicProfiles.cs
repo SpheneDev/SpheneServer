@@ -61,7 +61,7 @@ public partial class SpheneHub
     public async Task<List<PublicProfileSummaryDto>> UserSearchPublicProfiles(
         PublicProfileSearchDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto.Query));
+        _logger.LogCall(SpheneHubLogger.Args(dto.Query));
         var take = Math.Clamp(dto.Take, 1, PublicProfileSearchTakeMax);
         var skip = Math.Max(0, dto.Skip);
         var query = dto.Query?.Trim() ?? string.Empty;
@@ -108,7 +108,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<PublicProfileDto?> UserGetPublicProfile(UserDto user)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(user));
+        _logger.LogCall(SpheneHubLogger.Args(user));
         var uid = await ResolveUidOrAliasAsync(user.User.UID).ConfigureAwait(false);
         if (uid == null) return null;
         var profile = await LoadPublicTargetAsync(uid).ConfigureAwait(false);
@@ -194,7 +194,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> UserSetProfileFollow(UserProfileFollowDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto.User, dto.Follow));
+        _logger.LogCall(SpheneHubLogger.Args(dto.User, dto.Follow));
         var uid = await ResolveUidOrAliasAsync(dto.User.UID).ConfigureAwait(false);
         if (uid == null || string.Equals(uid, UserUID, StringComparison.Ordinal))
         {
@@ -253,7 +253,7 @@ public partial class SpheneHub
     public async Task<SyncshellCommunityFeedPageDto> UserGetFollowingFeed(
         FeedPageRequestDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto.Take));
+        _logger.LogCall(SpheneHubLogger.Args(dto.Take));
         var take = Math.Clamp(dto.Take, 1, FeedPageSizeMax);
         var cursor = DecodeFeedCursor(dto.Cursor);
         var now = DateTime.UtcNow;
@@ -330,7 +330,7 @@ public partial class SpheneHub
     public async Task<SyncshellCommunityFeedPageDto> UserGetForYouFeed(
         FeedPageRequestDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto.Take));
+        _logger.LogCall(SpheneHubLogger.Args(dto.Take));
         var take = Math.Clamp(dto.Take, 1, FeedPageSizeMax);
         var now = DateTime.UtcNow;
 

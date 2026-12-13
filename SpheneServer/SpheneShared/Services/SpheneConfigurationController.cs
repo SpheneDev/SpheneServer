@@ -24,7 +24,7 @@ public class SpheneConfigurationController<T> : Controller where T : class, ISph
     public IActionResult GetConfigurationEntry(string key, string defaultValue)
     {
         var result = _config.CurrentValue.SerializeValue(key, defaultValue);
-        _logger.LogInformation("Requested " + key + ", returning:" + result);
+        _logger.LogDebug("Remote config requested: {key}", key);
         return Ok(result);
     }
 }

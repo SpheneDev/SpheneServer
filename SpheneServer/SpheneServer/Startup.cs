@@ -162,10 +162,6 @@ public class Startup
 
         // configure redis for SignalR
         var redisConnection = spheneConfig.GetValue(nameof(ServerConfiguration.RedisConnectionString), string.Empty);
-#pragma warning disable IDISP004 // startup-only provider, lives until process exit
-        var logger = services.BuildServiceProvider().GetRequiredService<ILogger<Startup>>();
-#pragma warning restore IDISP004
-        logger.LogInformation("Redis connection string from config: '{RedisConnection}'", redisConnection);
         signalRServiceBuilder.AddStackExchangeRedis(redisConnection, options => { });
 
         var options = ConfigurationOptions.Parse(redisConnection);

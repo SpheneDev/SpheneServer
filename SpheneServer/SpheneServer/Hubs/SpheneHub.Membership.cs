@@ -33,7 +33,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetJoinPolicy(GroupJoinPolicyDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageSettings).ConfigureAwait(false)) return false;
 
@@ -59,7 +59,7 @@ public partial class SpheneHub
     public async Task<bool> GroupApplyForMembership(GroupApplyMembershipDto dto)
     {
         var gid = dto.Group.GID.Trim();
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var group = await DbContext.Groups.Include(g => g.Owner).AsNoTracking()
             .SingleOrDefaultAsync(g => g.GID == gid || g.Alias == gid).ConfigureAwait(false);
@@ -144,7 +144,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupWithdrawMembershipApplication(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var application = await DbContext.GroupMembershipApplications
             .SingleOrDefaultAsync(a => a.GroupGID == dto.Group.GID && a.ApplicantUID == UserUID).ConfigureAwait(false);
@@ -170,7 +170,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<MembershipApplicationDto>> GroupGetMembershipApplications(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageMembership).ConfigureAwait(false))
             return [];
@@ -198,7 +198,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<MembershipApplicationDto?> GroupDecideMembershipApplication(GroupMembershipDecisionDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageMembership).ConfigureAwait(false))
             return null;

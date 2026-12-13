@@ -27,13 +27,24 @@ public sealed class ConcurrencyFilter : IHubFilter, IDisposable
             var token = _cts.Token;
             while (!token.IsCancellationRequested)
             {
-                var stats = _limiter?.GetStatistics();
-                if (stats != null)
+                try
                 {
-                    SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeHubConcurrency, stats.CurrentAvailablePermits);
-                    SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeHubQueuedConcurrency, stats.CurrentQueuedCount);
+                    var stats = _limiter?.GetStatistics();
+                    if (stats != null)
+                    {
+                        SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeHubConcurrency, stats.CurrentAvailablePermits);
+                        SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeHubQueuedConcurrency, stats.CurrentQueuedCount);
+                    }
+                    await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
                 }
-                await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    // limiter is being recreated after a config change - skip this tick
+                }
             }
         });
     }

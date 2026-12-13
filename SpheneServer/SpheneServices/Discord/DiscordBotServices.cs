@@ -56,7 +56,7 @@ public class DiscordBotServices
     public async Task LogToChannel(string msg)
     {
         if (_guild == null) return;
-        Logger.LogInformation("LogToChannel: {msg}", msg);
+        Logger.LogDebug("LogToChannel: {msg}", msg);
         var logChannelId = _configuration.GetValueOrDefault<ulong?>(nameof(ServicesConfiguration.DiscordChannelForBotLog), null);
         if (logChannelId == null) return;
         if (logChannelId != _logChannelId)

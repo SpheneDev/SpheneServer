@@ -52,7 +52,7 @@ public class FileStatisticsService : IHostedService
     {
         while (!_resetCancellationTokenSource.Token.IsCancellationRequested)
         {
-            _logger.LogInformation("Resetting 1h Data");
+            _logger.LogDebug("Resetting 1h Data");
 
             _pastHourFiles = new(StringComparer.Ordinal);
             _metrics.SetGaugeTo(MetricsAPI.GaugeFilesUniquePastHour, 0);
@@ -71,7 +71,7 @@ public class FileStatisticsService : IHostedService
     {
         while (!_resetCancellationTokenSource.Token.IsCancellationRequested)
         {
-            _logger.LogInformation("Resetting 24h Data");
+            _logger.LogDebug("Resetting 24h Data");
 
             _pastDayFiles = new(StringComparer.Ordinal);
             _metrics.SetGaugeTo(MetricsAPI.GaugeFilesUniquePastDay, 0);

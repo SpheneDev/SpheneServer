@@ -71,14 +71,14 @@ public sealed class KofiWebhookService
             return false;
         }
 
-        _logger.LogInformation("Processing Ko-fi webhook: Type={type}, FromName={fromName}, Amount={amount}, Email={email}",
-            payload.Type, payload.FromName, payload.Amount, payload.Email);
+        _logger.LogInformation("Processing Ko-fi webhook: Type={type}, FromName={fromName}, Amount={amount}",
+            payload.Type, payload.FromName, payload.Amount);
 
         var discordId = await TryMatchDiscordUserAsync(payload).ConfigureAwait(false);
         if (discordId == null)
         {
-            _logger.LogWarning("Could not match Ko-fi donor to Discord user. FromName={fromName}, Message={message}, Email={email}",
-                payload.FromName, payload.Message, payload.Email);
+            _logger.LogWarning("Could not match Ko-fi donor to Discord user. FromName={fromName}, Message={message}",
+                payload.FromName, payload.Message);
             await _botServices.LogToChannel(
                 $"Ko-fi donation received from '{payload.FromName}' ({payload.Amount} {payload.Currency}) " +
                 $"but could not match to a Discord user. Message: '{payload.Message}'. " +

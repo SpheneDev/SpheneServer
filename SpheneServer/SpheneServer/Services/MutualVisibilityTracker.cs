@@ -93,9 +93,21 @@ public sealed class MutualVisibilityTracker
         foreach (var kvp in _states)
         {
             var state = kvp.Value;
-            if (!string.Equals(state.UidA, userUid, StringComparison.Ordinal) &&
-                !string.Equals(state.UidB, userUid, StringComparison.Ordinal))
+            var involvesUser = string.Equals(state.UidA, userUid, StringComparison.Ordinal)
+                || string.Equals(state.UidB, userUid, StringComparison.Ordinal);
+
+            if (!involvesUser)
+            {
+                // States where both sides went stale and nothing is mutual carry no
+                // information - drop them while scanning so _states stays bounded.
+                if (!state.IsMutual && !state.LastSeenA && !state.LastSeenB
+                    && now - state.LastReportA > VisibilityReportTtl
+                    && now - state.LastReportB > VisibilityReportTtl)
+                {
+                    _states.TryRemove(kvp.Key, out _);
+                }
                 continue;
+            }
 
             if (string.Equals(state.UidA, userUid, StringComparison.Ordinal))
             {
@@ -110,7 +122,15 @@ public sealed class MutualVisibilityTracker
 
             bool newMutual = state.LastSeenA && state.LastSeenB;
             if (newMutual == state.IsMutual)
+            {
+                // A pair where nobody sees anybody carries the same information as
+                // no entry at all - drop it so departed pairs do not accumulate.
+                if (!state.LastSeenA && !state.LastSeenB)
+                {
+                    _states.TryRemove(kvp.Key, out _);
+                }
                 continue;
+            }
 
             state.IsMutual = newMutual;
             var dto = new MutualVisibilityDto(new(state.UidA), new(state.UidB), false, now);

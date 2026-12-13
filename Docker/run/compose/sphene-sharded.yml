@@ -32,6 +32,11 @@ services:
     command: [sh, -c, "rm -f /data/dump.rdb && redis-server --save \"\" --appendonly no --requirepass ${REDIS_PASSWORD:-secretredispassword}"]
     volumes:
       - cache:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a ${REDIS_PASSWORD:-secretredispassword} ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   sphene-server:
     image: darkarchon/sphene-server:latest
@@ -45,8 +50,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail http://localhost:6000/health || exit 1"]
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/6000' || exit 1"]
+      interval: 5s
       retries: 60
       start_period: 10s
       timeout: 1s
@@ -61,6 +69,8 @@ services:
     depends_on:
       sphene-server:
         condition: service_healthy
+      redis:
+        condition: service_healthy
 
   sphene-shard-2:
     image: darkarchon/sphene-server:latest
@@ -71,6 +81,8 @@ services:
       - postgres_socket:/var/run/postgresql/:rw
     depends_on:
       sphene-server:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   sphene-services:
@@ -85,6 +97,8 @@ services:
       - postgres_socket:/var/run/postgresql/:rw
     depends_on:
       sphene-server:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   sphene-files:
@@ -105,8 +119,11 @@ services:
     depends_on:
       sphene-server:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
-      test: curl --fail http://localhost:6200/health || exit 1
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/6200' || exit 1"]
+      interval: 5s
       retries: 60
       start_period: 10s
       timeout: 1s

@@ -5,6 +5,7 @@ using Discord.WebSocket;
 using SpheneShared.Data;
 using SpheneShared.Models;
 using SpheneShared.Services;
+using SpheneShared.Utils;
 using SpheneShared.Utils.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Newtonsoft.Json.Linq;
@@ -70,7 +71,7 @@ internal class DiscordBot : IHostedService
         if (!string.IsNullOrEmpty(token))
         {
             _logger.LogInformation("Starting DiscordBot");
-            _logger.LogInformation("Using Configuration: " + _configurationService.ToString());
+            _logger.LogDebug("Using Configuration: " + _configurationService.ToString());
 
             _interactionModule?.Dispose();
             _interactionModule = new InteractionService(_discordClient);
@@ -151,14 +152,14 @@ internal class DiscordBot : IHostedService
         {
             try
             {
-                _logger.LogInformation("Updating Vanity Roles");
                 Dictionary<ulong, string> vanityRoles = _configurationService.GetValueOrDefault(nameof(ServicesConfiguration.VanityRoles), new Dictionary<ulong, string>());
                 if (vanityRoles.Keys.Count != _botServices.VanityRoles.Count)
                 {
+                    _logger.LogDebug("Updating Vanity Roles");
                     _botServices.VanityRoles.Clear();
                     foreach (var role in vanityRoles)
                     {
-                        _logger.LogInformation("Adding Role: {id} => {desc}", role.Key, role.Value);
+                        _logger.LogDebug("Adding Role: {id} => {desc}", role.Key, role.Value);
 
                         var restrole = guild.GetRole(role.Key);
                         if (restrole != null)
@@ -177,7 +178,7 @@ internal class DiscordBot : IHostedService
 
     private async Task CreateOrUpdateModal(RestGuild guild)
     {
-        _logger.LogInformation("Creating Wizard: Getting Channel");
+        _logger.LogDebug("Creating Wizard: Getting Channel");
 
         var discordChannelForCommands = _configurationService.GetValue<ulong?>(nameof(ServicesConfiguration.DiscordChannelForCommands));
         if (discordChannelForCommands == null)
@@ -191,7 +192,7 @@ internal class DiscordBot : IHostedService
         var pinnedMessages = await socketchannel.GetPinnedMessagesAsync().ConfigureAwait(false);
         foreach (var msg in pinnedMessages)
         {
-            _logger.LogInformation("Creating Wizard: Checking message id {id}, author is: {author}, hasEmbeds: {embeds}", msg.Id, msg.Author.Id, msg.Embeds.Any());
+            _logger.LogDebug("Creating Wizard: Checking message id {id}, author is: {author}, hasEmbeds: {embeds}", msg.Id, msg.Author.Id, msg.Embeds.Any());
             if (msg.Author.Id == _discordClient.CurrentUser.Id
                 && msg.Embeds.Any())
             {
@@ -200,7 +201,7 @@ internal class DiscordBot : IHostedService
             }
         }
 
-        _logger.LogInformation("Creating Wizard: Found message id: {id}", message?.Id ?? 0);
+        _logger.LogDebug("Creating Wizard: Found message id: {id}", message?.Id ?? 0);
 
         await GenerateOrUpdateWizardMessage(socketchannel, message).ConfigureAwait(false);
     }
@@ -221,9 +222,9 @@ internal class DiscordBot : IHostedService
             {
                 await msg.PinAsync().ConfigureAwait(false);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // swallow
+                _logger.LogDebug(ex, "Failed to pin wizard message");
             }
         }
         else
@@ -246,7 +247,7 @@ internal class DiscordBot : IHostedService
             case LogSeverity.Warning:
                 _logger.LogWarning(msg.Exception, msg.Message); break;
             default:
-                _logger.LogInformation(msg.Message); break;
+                _logger.LogDebug(msg.Exception, msg.Message); break;
         }
 
         return Task.CompletedTask;
@@ -297,7 +298,7 @@ internal class DiscordBot : IHostedService
 
         await foreach (var userList in guild.GetUsersAsync(new RequestOptions { CancelToken = token }).ConfigureAwait(false))
         {
-            _logger.LogInformation("Processing chunk of {count} users, total processed: {proc}, total roles: {total}, roles added: {added}, users kicked: {kicked}, users plan to kick: {planToKick}, fresh user: {fresh}",
+            _logger.LogDebug("Processing chunk of {count} users, total processed: {proc}, total roles: {total}, roles added: {added}, users kicked: {kicked}, users plan to kick: {planToKick}, fresh user: {fresh}",
                 userList.Count, processedUsers, totalRoles + addedRoles, addedRoles, kickedUsers, toRemoveUsers, freshUsers);
             foreach (var user in userList)
             {
@@ -426,13 +427,13 @@ internal class DiscordBot : IHostedService
         {
             try
             {
-                _logger.LogInformation($"Cleaning up Vanity UIDs");
+                _logger.LogDebug($"Cleaning up Vanity UIDs");
                 await _botServices.LogToChannel("Cleaning up Vanity UIDs").ConfigureAwait(false);
-                _logger.LogInformation("Getting rest guild {guildName}", guild.Name);
+                _logger.LogDebug("Getting rest guild {guildName}", guild.Name);
                 var restGuild = await _discordClient.Rest.GetGuildAsync(guild.Id).ConfigureAwait(false);
 
                 Dictionary<ulong, string> allowedRoleIds = _configurationService.GetValueOrDefault(nameof(ServicesConfiguration.VanityRoles), new Dictionary<ulong, string>());
-                _logger.LogInformation($"Allowed role ids: {string.Join(", ", allowedRoleIds)}");
+                _logger.LogDebug($"Allowed role ids: {string.Join(", ", allowedRoleIds)}");
 
                 if (allowedRoleIds.Any())
                 {
@@ -450,7 +451,7 @@ internal class DiscordBot : IHostedService
                 }
                 else
                 {
-                    _logger.LogInformation("No roles for command defined, no cleanup performed");
+                    _logger.LogDebug("No roles for command defined, no cleanup performed");
                 }
             }
             catch (Exception ex)
@@ -458,7 +459,7 @@ internal class DiscordBot : IHostedService
                 _logger.LogError(ex, "Something failed during checking vanity user uids");
             }
 
-            _logger.LogInformation("Vanity UID cleanup complete");
+            _logger.LogDebug("Vanity UID cleanup complete");
             await Task.Delay(TimeSpan.FromHours(12), token).ConfigureAwait(false);
         }
     }
@@ -466,17 +467,17 @@ internal class DiscordBot : IHostedService
     private async Task CheckVanityForUser(RestGuild restGuild, Dictionary<ulong, string> allowedRoleIds, SpheneDbContext db, LodeStoneAuth lodestoneAuth, CancellationToken token)
     {
         var discordUser = await restGuild.GetUserAsync(lodestoneAuth.DiscordId).ConfigureAwait(false);
-        _logger.LogInformation($"Checking User: {lodestoneAuth.DiscordId}, {lodestoneAuth.User.UID} ({lodestoneAuth.User.Alias}), User in Roles: {string.Join(", ", discordUser?.RoleIds ?? new List<ulong>())}");
+        _logger.LogDebug($"Checking User: {lodestoneAuth.DiscordId}, {lodestoneAuth.User.UID} ({lodestoneAuth.User.Alias}), User in Roles: {string.Join(", ", discordUser?.RoleIds ?? new List<ulong>())}");
 
         if (discordUser == null || !discordUser.RoleIds.Any(u => allowedRoleIds.Keys.Contains(u)))
         {
-            _logger.LogInformation($"User {lodestoneAuth.User.UID} not in allowed roles, deleting alias");
+            _logger.LogDebug($"User {lodestoneAuth.User.UID} not in allowed roles, deleting alias");
             await _botServices.LogToChannel($"VANITY UID REMOVAL: <@{lodestoneAuth.DiscordId}> - UID: {lodestoneAuth.User.UID}, Vanity: {lodestoneAuth.User.Alias}").ConfigureAwait(false);
             lodestoneAuth.User.Alias = null;
             var secondaryUsers = await db.Auth.Include(u => u.User).Where(u => u.PrimaryUserUID == lodestoneAuth.User.UID).ToListAsync().ConfigureAwait(false);
             foreach (var secondaryUser in secondaryUsers)
             {
-                _logger.LogInformation($"Secondary User {secondaryUser.User.UID} not in allowed roles, deleting alias");
+                _logger.LogDebug($"Secondary User {secondaryUser.User.UID} not in allowed roles, deleting alias");
 
                 secondaryUser.User.Alias = null;
                 db.Update(secondaryUser.User);
@@ -488,18 +489,37 @@ internal class DiscordBot : IHostedService
 
     private async Task UpdateStatusAsync(CancellationToken token)
     {
+        var db = _connectionMultiplexer.GetDatabase();
         while (!token.IsCancellationRequested)
         {
-            var endPoint = _connectionMultiplexer.GetEndPoints().First();
-            long onlineUsers = 0;
-            await foreach (var _ in _connectionMultiplexer.GetServer(endPoint).KeysAsync(pattern: "UID:*").WithCancellation(token))
+            try
             {
-                onlineUsers++;
-            }
+                // Sorted-set presence counter - prunes expired entries, then O(1)-ish
+                // count instead of scanning the whole Redis keyspace every tick.
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                await db.SortedSetRemoveRangeByScoreAsync(OnlinePresence.OnlineUidsKey, double.NegativeInfinity, now).ConfigureAwait(false);
+                var onlineUsers = await db.SortedSetLengthAsync(OnlinePresence.OnlineUidsKey).ConfigureAwait(false);
 
-            _logger.LogInformation("Users online: " + onlineUsers);
-            await _discordClient.SetActivityAsync(new CustomStatusGame("Your Registration Hub")).ConfigureAwait(false);
-            await Task.Delay(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                _logger.LogDebug("Users online: {onlineUsers}", onlineUsers);
+                await _discordClient.SetActivityAsync(new CustomStatusGame("Your Registration Hub")).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to update bot status");
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
         }
     }
 
@@ -700,7 +720,7 @@ internal class DiscordBot : IHostedService
         }
 
         await db.StringSetAsync(LegacyFormatBackfillKey, LegacyBackfillVersion).ConfigureAwait(false);
-        _logger.LogInformation("Changelog backfill finished. Updated messages: {count}", updatedCount);
+        _logger.LogDebug("Changelog backfill finished. Updated messages: {count}", updatedCount);
     }
 
     private async Task<int> BackfillLegacyChangelogPostsForChannelAsync(ulong channelId, JsonDocument changelogDoc, bool isPrerelease, CancellationToken token)

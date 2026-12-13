@@ -17,7 +17,7 @@ public class MainClientReadyMessageService : IClientReadyMessageService
 
     public async Task SendDownloadReady(string uid, Guid requestId)
     {
-        _logger.LogInformation("Sending Client Ready for {uid}:{requestId} to SignalR", uid, requestId);
+        _logger.LogDebug("Sending Client Ready for {uid}:{requestId} to SignalR", uid, requestId);
         await _spheneHub.Clients.User(uid).SendAsync(nameof(ISpheneHub.Client_DownloadReady), requestId).ConfigureAwait(false);
     }
 }

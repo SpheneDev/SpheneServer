@@ -28,6 +28,21 @@ public static class StringUtils
         using var sha256 = SHA256.Create();
         return BitConverter.ToString(sha256.ComputeHash(Encoding.UTF8.GetBytes(input))).Replace("-", "", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static readonly string[] SensitivePropertyMarkers =
+        ["Jwt", "Secret", "Token", "Password", "Key", "ConnectionString"];
+
+    /// <summary>True when a configuration property name looks like it carries a
+    /// credential and must be redacted before landing in log output.</summary>
+    public static bool IsSensitiveProperty(string? propertyName)
+    {
+        if (string.IsNullOrEmpty(propertyName)) return false;
+        foreach (var marker in SensitivePropertyMarkers)
+        {
+            if (propertyName.Contains(marker, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
 }
 
 public static class ListUtils

@@ -36,7 +36,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellEventDto?> GroupUpsertCommunityEvent(SyncshellEventUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var isStaff = await HasCommunityRights(dto.Group.GID,
             SyncshellStaffPermission.ManageEvents).ConfigureAwait(false);
@@ -219,7 +219,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDeleteCommunityEvent(SyncshellCommunityItemDeleteDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var entity = await DbContext.SyncshellCommunityEvents
             .Include(e => e.Participants)
@@ -255,7 +255,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<EventParticipantsDto> GroupSetEventRsvp(EventRsvpDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID).ConfigureAwait(false);
         var isStaff = await HasCommunityRights(dto.Group.GID,
@@ -308,7 +308,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<EventParticipantsDto> GroupGetEventParticipants(EventRsvpDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID).ConfigureAwait(false);
         var isStaff = await HasCommunityRights(dto.Group.GID,
@@ -332,7 +332,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<EventParticipantsDto> GroupUpdateEventParticipant(EventRsvpDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var isStaff = await HasCommunityRights(dto.Group.GID,
             SyncshellStaffPermission.ManageEvents).ConfigureAwait(false);
@@ -394,7 +394,7 @@ public partial class SpheneHub
     public async Task<List<SyncshellEventOccurrenceDto>> GroupGetEventCalendar(
         SyncshellEventCalendarRequestDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID).ConfigureAwait(false);
         var isStaff = await HasCommunityRights(dto.Group.GID,
@@ -461,7 +461,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupUpsertEventException(SyncshellEventExceptionDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var isStaff = await HasCommunityRights(dto.Group.GID,
             SyncshellStaffPermission.ManageEvents).ConfigureAwait(false);
@@ -492,7 +492,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellEventDto?> GroupSubmitCommunityEvent(SyncshellEventUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID).ConfigureAwait(false);
         if (!isMember) return null;
@@ -646,7 +646,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDecideCommunityEvent(CommunityReviewDecisionDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var hasRights = await HasCommunityRights(dto.Group.GID,
             SyncshellStaffPermission.ManageEvents).ConfigureAwait(false);

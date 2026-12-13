@@ -43,7 +43,7 @@ public class SpheneConfigurationBase : ISpheneConfiguration
         StringBuilder sb = new();
         sb.AppendLine(base.ToString());
         sb.AppendLine($"{nameof(MainServerAddress)} => {MainServerAddress}");
-        sb.AppendLine($"{nameof(RedisConnectionString)} => {RedisConnectionString}");
+        sb.AppendLine($"{nameof(RedisConnectionString)} => {(string.IsNullOrEmpty(RedisConnectionString) ? "<not set>" : "<redacted>")}");
         sb.AppendLine($"{nameof(ShardName)} => {ShardName}");
         sb.AppendLine($"{nameof(DbContextPoolSize)} => {DbContextPoolSize}");
         return sb.ToString();

@@ -146,8 +146,8 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<ConnectionDto> GetConnectionDto()
     {
-        _logger.LogCallInfo();
-        _logger.LogCallDebug(SpheneHubLogger.Args("FileServerAddress value: " + (_fileServerAddress?.ToString() ?? "NULL")));
+        _logger.LogCall();
+        _logger.LogCall(SpheneHubLogger.Args("FileServerAddress value: " + (_fileServerAddress?.ToString() ?? "NULL")));
 
         _SpheneMetrics.IncCounter(MetricsAPI.CounterInitializedConnections);
 
@@ -270,15 +270,16 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
 
             try
             {
-                _logger.LogCallInfo(SpheneHubLogger.Args(_contextAccessor.GetIpAddress(), Context.ConnectionId, UserCharaIdent));
+                _logger.LogInfo("connected from {ip} (conn={connId}, ident={ident})", _contextAccessor.GetIpAddress(), Context.ConnectionId, UserCharaIdent);
                 await _onlineSyncedPairCacheService.InitPlayer(UserUID).ConfigureAwait(false);
                 await UpdateUserOnRedis().ConfigureAwait(false);
                 _userConnections[UserUID] = Context.ConnectionId;
                 await SendOnlineToAllPairedUsers().ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex)
             {
                 _userConnections.Remove(UserUID, out _);
+                _logger.LogWarning(ex, "connect post-setup failed (conn={connId})", Context.ConnectionId);
             }
         }
 
@@ -302,13 +303,11 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
         try
         {
             var dtos = _mutualVisibilityTracker.GetAllCurrentStatesForUser(userUid, DateTime.UtcNow);
+            var ident = await GetUserIdent(userUid).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(ident)) return;
             foreach (var dto in dtos)
             {
-                var ident = await GetUserIdent(userUid).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(ident))
-                {
-                    await Clients.User(userUid).Client_UserMutualVisibilityUpdate(dto).ConfigureAwait(false);
-                }
+                await Clients.User(userUid).Client_UserMutualVisibilityUpdate(dto).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -331,7 +330,7 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
 
                 await _onlineSyncedPairCacheService.DisposePlayer(UserUID).ConfigureAwait(false);
 
-                _logger.LogCallInfo(SpheneHubLogger.Args(_contextAccessor.GetIpAddress(), Context.ConnectionId, UserCharaIdent));
+                _logger.LogInfo("disconnected (conn={connId}, ident={ident})", Context.ConnectionId, UserCharaIdent);
                 if (exception != null)
                     _logger.LogCallWarning(SpheneHubLogger.Args(_contextAccessor.GetIpAddress(), Context.ConnectionId, exception.Message, exception.StackTrace));
 
@@ -345,24 +344,16 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
                 await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _logger.LogCallWarning(SpheneHubLogger.Args("Disconnect cleanup failed", ex.Message));
+            }
             finally
             {
                 _userConnections.Remove(UserUID, out _);
                 _userClientVersions.Remove(UserUID, out _);
                 CleanupAcknowledgmentMappingsForUser(UserUID);
                 await ResetMutualVisibilityForUserAsync(UserUID).ConfigureAwait(false);
-                
-                // Clean possible stale online keys for peers referencing this user (defensive)
-                try
-                {
-                    var paired = await GetAllPairedUnpausedUsers(UserUID).ConfigureAwait(false);
-                    foreach (var p in paired)
-                    {
-                        // No-op: rely on peers re-fetching online lists; this block gives us a place to extend if needed
-                    }
-                }
-                catch { }
             }
         }
         else
@@ -395,7 +386,7 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
                     }
                 }
 
-                _logger.LogCallInfo(SpheneHubLogger.Args("Visibility reset due to disconnect", userUid));
+                _logger.LogCall(SpheneHubLogger.Args("Visibility reset due to disconnect", userUid));
             }
         }
         catch (Exception ex)

@@ -47,9 +47,10 @@ public class SpheneModule : InteractionModuleBase
         }
         catch (Exception ex)
         {
+            _logger.LogError(ex, "SlashCommand failed");
             EmbedBuilder eb = new();
             eb.WithTitle("An error occured");
-            eb.WithDescription("Please report this error to bug-reports: " + Environment.NewLine + ex.Message + Environment.NewLine + ex.StackTrace + Environment.NewLine);
+            eb.WithDescription("Please report this error to bug-reports: " + Environment.NewLine + ex.Message);
 
             await RespondAsync(embeds: new Embed[] { eb.Build() }, ephemeral: true).ConfigureAwait(false);
         }
@@ -70,9 +71,10 @@ public class SpheneModule : InteractionModuleBase
         }
         catch (Exception ex)
         {
+            _logger.LogError(ex, "SlashCommand failed");
             EmbedBuilder eb = new();
             eb.WithTitle("An error occured");
-            eb.WithDescription("Please report this error to bug-reports: " + Environment.NewLine + ex.Message + Environment.NewLine + ex.StackTrace + Environment.NewLine);
+            eb.WithDescription("Please report this error to bug-reports: " + Environment.NewLine + ex.Message);
 
             await RespondAsync(embeds: new Embed[] { eb.Build() }, ephemeral: true).ConfigureAwait(false);
         }

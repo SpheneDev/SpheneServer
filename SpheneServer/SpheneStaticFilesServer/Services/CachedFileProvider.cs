@@ -80,7 +80,7 @@ public sealed class CachedFileProvider : IDisposable
 
         // if cold storage is not configured or file not found or error is present try to download file from remote
         var downloadUrl = SpheneFiles.DistributionGetFullPath(_remoteCacheSourceUri, hash);
-        _logger.LogInformation("Did not find {hash}, downloading from {server}", hash, downloadUrl);
+        _logger.LogDebug("Did not find {hash}, downloading from {server}", hash, downloadUrl);
 
         using var requestMessage = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
         requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _generator.Token);

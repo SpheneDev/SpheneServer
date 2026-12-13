@@ -61,7 +61,7 @@ public class MainServerShardRegistrationService : IHostedService
         if (!_shardConfigs.ContainsKey(shardName))
             throw new InvalidOperationException("Shard not registered");
 
-        _logger.LogInformation("Heartbeat from {name}", shardName);
+        _logger.LogDebug("Heartbeat from {name}", shardName);
         _shardHeartbeats[shardName] = DateTime.UtcNow;
     }
 

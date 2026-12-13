@@ -15,6 +15,9 @@ namespace SpheneShared.Services;
 
 public class SpheneConfigurationServiceClient<T> : IHostedService, IConfigurationService<T> where T : class, ISpheneConfiguration
 {
+    private const int StartupRetryDelaySeconds = 5;
+    private const int MaxStartupRetries = 24;
+
     private readonly IOptionsMonitor<T> _config;
     private readonly ConcurrentDictionary<string, object> _cachedRemoteProperties = new(StringComparer.Ordinal);
     private readonly ILogger<SpheneConfigurationServiceClient<T>> _logger;
@@ -22,6 +25,7 @@ public class SpheneConfigurationServiceClient<T> : IHostedService, IConfiguratio
     private readonly CancellationTokenSource _updateTaskCts = new();
     private bool _initialized = false;
     private readonly HttpClient _httpClient;
+    private string? _remoteFetchError;
     public event EventHandler ConfigChangedEvent;
     private IDisposable _onChanged;
 
@@ -91,16 +95,28 @@ public class SpheneConfigurationServiceClient<T> : IHostedService, IConfiguratio
             var isRemote = prop.GetCustomAttributes(typeof(RemoteConfigurationAttribute), true).Any();
             var getValueMethod = GetType().GetMethod(nameof(GetValue)).MakeGenericMethod(prop.PropertyType);
             var value = isRemote ? getValueMethod.Invoke(this, new[] { prop.Name }) : prop.GetValue(_config.CurrentValue);
-            if (typeof(IEnumerable).IsAssignableFrom(prop.PropertyType) && !typeof(string).IsAssignableFrom(prop.PropertyType))
+            object? rendered = StringUtils.IsSensitiveProperty(prop.Name)
+                ? "<redacted>"
+                : FormatValue(value, prop.PropertyType);
+            sb.AppendLine($"{prop.Name} (IsRemote: {isRemote}) => {rendered}");
+        }
+        return sb.ToString();
+    }
+
+    private static object? FormatValue(object? value, Type propertyType)
+    {
+        if (!typeof(IEnumerable).IsAssignableFrom(propertyType) || typeof(string).IsAssignableFrom(propertyType))
+        {
+            return value;
+        }
+        var enumVal = (IEnumerable?)value;
+        var sb = new StringBuilder();
+        if (enumVal != null)
+        {
+            foreach (var listVal in enumVal)
             {
-                var enumVal = (IEnumerable)value;
-                value = string.Empty;
-                foreach (var listVal in enumVal)
-                {
-                    value += listVal.ToString() + ", ";
-                }
+                sb.Append(listVal).Append(", ");
             }
-            sb.AppendLine($"{prop.Name} (IsRemote: {isRemote}) => {value}");
         }
         return sb.ToString();
     }
@@ -109,14 +125,19 @@ public class SpheneConfigurationServiceClient<T> : IHostedService, IConfiguratio
     {
         try
         {
-            _logger.LogInformation("Getting {key} from Http", key);
             using HttpRequestMessage msg = new(HttpMethod.Get, GetRoute(key, Convert.ToString(defaultValue, CultureInfo.InvariantCulture)));
             msg.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _serverTokenGenerator.Token);
             using var response = await _httpClient.SendAsync(msg).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-            _logger.LogInformation("Http Response for {key} = {value}", key, content);
+            _logger.LogDebug("Remote config {key} = {value}", key, StringUtils.IsSensitiveProperty(key) ? "<redacted>" : content);
             return JsonSerializer.Deserialize<T1>(content);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _remoteFetchError = ex.Message;
+            _logger.LogDebug("Remote config {key}: fetch failed ({error})", key, ex.Message);
+            return (T1)defaultValue;
         }
         catch (Exception ex)
         {
@@ -127,18 +148,18 @@ public class SpheneConfigurationServiceClient<T> : IHostedService, IConfiguratio
 
     private async Task UpdateRemoteProperties(CancellationToken ct)
     {
+        var startupRetries = 0;
         while (!ct.IsCancellationRequested)
         {
-            _logger.LogInformation("Getting Properties from Remote for " + typeof(T));
             try
             {
+                _remoteFetchError = null;
                 var properties = _config.CurrentValue.GetType().GetProperties();
                 foreach (var prop in properties)
                 {
                     try
                     {
                         if (!prop.GetCustomAttributes(typeof(RemoteConfigurationAttribute), true).Any()) continue;
-                        _logger.LogInformation("Checking Property " + prop.Name);
                         var mi = GetType().GetMethod(nameof(GetValueFromRemote), BindingFlags.NonPublic | BindingFlags.Instance).MakeGenericMethod(prop.PropertyType);
                         var defaultValue = prop.PropertyType.IsValueType ? Activator.CreateInstance(prop.PropertyType) : null;
                         var task = (Task)mi.Invoke(this, new[] { prop.Name, defaultValue });
@@ -147,10 +168,15 @@ public class SpheneConfigurationServiceClient<T> : IHostedService, IConfiguratio
                         var resultProperty = task.GetType().GetProperty("Result");
                         var resultValue = resultProperty.GetValue(task);
 
-                        if (resultValue != defaultValue)
+                        if (!Equals(resultValue, defaultValue))
                         {
+                            var changed = !_cachedRemoteProperties.TryGetValue(prop.Name, out var existing) || !Equals(existing, resultValue);
                             _cachedRemoteProperties[prop.Name] = resultValue;
-                            _logger.LogInformation(prop.Name + " is now " + resultValue.ToString());
+                            if (changed)
+                            {
+                                _logger.LogInformation("Remote config {key} updated to {value}", prop.Name,
+                                    StringUtils.IsSensitiveProperty(prop.Name) ? "<redacted>" : resultValue);
+                            }
                         }
                     }
                     catch (Exception ex)
@@ -159,13 +185,30 @@ public class SpheneConfigurationServiceClient<T> : IHostedService, IConfiguratio
                     }
                 }
 
-                if (!_initialized)
+                if (_remoteFetchError != null)
                 {
-                    _initialized = true;
+                    _logger.LogWarning("Remote configuration endpoint unreachable ({error}), remote entries use local config until next refresh", _remoteFetchError);
                 }
 
-                _logger.LogInformation("Saved properties from HTTP are now:");
-                _logger.LogInformation(ToString());
+                if (!_initialized)
+                {
+                    if (_remoteFetchError != null && startupRetries < MaxStartupRetries)
+                    {
+                        startupRetries++;
+                        _logger.LogDebug("Retrying remote configuration fetch in {delay}s ({retry}/{max})",
+                            StartupRetryDelaySeconds, startupRetries, MaxStartupRetries);
+                        await Task.Delay(TimeSpan.FromSeconds(StartupRetryDelaySeconds), ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    _initialized = true;
+                    _logger.LogInformation("Remote configuration initialized for {type}", typeof(T).Name);
+                }
+
+                _logger.LogDebug("Remote configuration snapshot:{newline}{snapshot}", Environment.NewLine, ToString());
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex)
             {

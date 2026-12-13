@@ -41,8 +41,11 @@ public partial class SpheneHub
             DbContext.Remove(userProfileData);
         }
 
-        while (DbContext.Files.Any(f => f.Uploader == user))
+        // Wait briefly for uploaded files to be removed by the file service; bound the
+        // wait so a stuck file row cannot hang the hub call past the 30s filter timeout.
+        for (var attempt = 0; attempt < 20; attempt++)
         {
+            if (!await DbContext.Files.AnyAsync(f => f.Uploader == user).ConfigureAwait(false)) break;
             await Task.Delay(1000).ConfigureAwait(false);
         }
 
@@ -101,6 +104,22 @@ public partial class SpheneHub
         return online;
     }
 
+    // Same as GetOnlineUsers but without the local-connection filter: presence on any
+    // shard counts, matching what sequential GetUserIdent lookups used to answer.
+    private async Task<Dictionary<string, string>> GetOnlineIdents(List<string> uids)
+    {
+        var result = await _redis.GetAllAsync<string>(uids.Select(u => "UID:" + u).ToHashSet(StringComparer.Ordinal)).ConfigureAwait(false);
+        var online = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var uid in uids)
+        {
+            if (result.TryGetValue("UID:" + uid, out var ident) && !string.IsNullOrEmpty(ident))
+            {
+                online[uid] = ident;
+            }
+        }
+        return online;
+    }
+
     private async Task<string> GetUserIdent(string uid)
     {
         if (string.IsNullOrEmpty(uid)) return string.Empty;
@@ -134,20 +153,22 @@ public partial class SpheneHub
     {
         await _redis.RemoveAsync("UID:" + UserUID, StackExchange.Redis.CommandFlags.FireAndForget).ConfigureAwait(false);
         await _redis.RemoveAsync(GposeStateKey, StackExchange.Redis.CommandFlags.FireAndForget).ConfigureAwait(false);
+        await _redis.Database.SortedSetRemoveAsync(OnlinePresence.OnlineUidsKey, UserUID, StackExchange.Redis.CommandFlags.FireAndForget).ConfigureAwait(false);
     }
 
     private async Task SendGroupDeletedToAll(List<GroupPair> groupUsers)
     {
+        var onlineUsers = await GetOnlineIdents(groupUsers.Select(g => g.GroupUserUID).ToList()).ConfigureAwait(false);
         foreach (var pair in groupUsers)
         {
-            var pairIdent = await GetUserIdent(pair.GroupUserUID).ConfigureAwait(false);
+            var pairIdent = onlineUsers.GetValueOrDefault(pair.GroupUserUID);
             if (string.IsNullOrEmpty(pairIdent)) continue;
 
             var pairInfo = await GetAllPairInfo(pair.GroupUserUID).ConfigureAwait(false);
 
             foreach (var groupUserPair in groupUsers.Where(g => !string.Equals(g.GroupUserUID, pair.GroupUserUID, StringComparison.Ordinal)))
             {
-                await UserGroupLeave(groupUserPair, pairIdent, pairInfo, pair.GroupUserUID).ConfigureAwait(false);
+                await UserGroupLeave(groupUserPair, onlineUsers, pairInfo, pair.GroupUserUID).ConfigureAwait(false);
             }
         }
     }
@@ -253,16 +274,18 @@ public partial class SpheneHub
 
     private async Task UpdateUserOnRedis()
     {
-        await _redis.AddAsync("UID:" + UserUID, UserCharaIdent, TimeSpan.FromSeconds(60), StackExchange.Redis.When.Always, StackExchange.Redis.CommandFlags.FireAndForget).ConfigureAwait(false);
+        var expiry = DateTimeOffset.UtcNow.AddSeconds(OnlinePresence.PresenceScoreLifetimeSeconds).ToUnixTimeSeconds();
+        await Task.WhenAll(
+            _redis.AddAsync(OnlinePresence.UidKeyPrefix + UserUID, UserCharaIdent, TimeSpan.FromSeconds(60), StackExchange.Redis.When.Always, StackExchange.Redis.CommandFlags.FireAndForget),
+            _redis.Database.SortedSetAddAsync(OnlinePresence.OnlineUidsKey, UserUID, expiry, StackExchange.Redis.CommandFlags.FireAndForget)).ConfigureAwait(false);
     }
 
-    private async Task UserGroupLeave(GroupPair groupUserPair, string userIdent, Dictionary<string, UserInfo> allUserPairs, string? uid = null)
+    private async Task UserGroupLeave(GroupPair groupUserPair, Dictionary<string, string> onlineUsers, Dictionary<string, UserInfo> allUserPairs, string? uid = null)
     {
         uid ??= UserUID;
         if (!allUserPairs.TryGetValue(groupUserPair.GroupUserUID, out var info) || !info.IsSynced)
         {
-            var groupUserIdent = await GetUserIdent(groupUserPair.GroupUserUID).ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(groupUserIdent))
+            if (onlineUsers.TryGetValue(groupUserPair.GroupUserUID, out var groupUserIdent) && !string.IsNullOrEmpty(groupUserIdent))
             {
                 await Clients.User(uid).Client_UserSendOffline(new(new(groupUserPair.GroupUserUID))).ConfigureAwait(false);
                 await Clients.User(groupUserPair.GroupUserUID).Client_UserSendOffline(new(new(uid))).ConfigureAwait(false);
@@ -272,7 +295,7 @@ public partial class SpheneHub
 
     private async Task UserLeaveGroup(GroupDto dto, string userUid)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (exists, groupPair) = await TryValidateUserInGroup(dto.Group.GID, userUid).ConfigureAwait(false);
         if (!exists) return;
@@ -292,7 +315,7 @@ public partial class SpheneHub
         {
             if (!groupPairsWithoutSelf.Any())
             {
-                _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Deleted"));
+                _logger.LogInfo("deleted group {gid} (owner left, no members remaining)", dto.Group.GID);
 
                 DbContext.Groups.Remove(group);
             }
@@ -302,7 +325,7 @@ public partial class SpheneHub
 
                 if (groupHasMigrated.Item1)
                 {
-                    _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Migrated", groupHasMigrated.Item2));
+                    _logger.LogInfo("migrated group {gid} to new owner {newOwner}", dto.Group.GID, groupHasMigrated.Item2);
 
                     var user = await DbContext.Users.SingleAsync(u => u.UID == groupHasMigrated.Item2).ConfigureAwait(false);
 
@@ -311,7 +334,7 @@ public partial class SpheneHub
                 }
                 else
                 {
-                    _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Deleted"));
+                    _logger.LogInfo("deleted group {gid} (owner left, no eligible successor)", dto.Group.GID);
 
                     await Clients.Users(groupPairsWithoutSelf.Select(p => p.GroupUserUID)).Client_GroupDelete(dto).ConfigureAwait(false);
 
@@ -327,17 +350,17 @@ public partial class SpheneHub
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
 
         await Clients.Users(groupPairsWithoutSelf.Select(p => p.GroupUserUID)).Client_GroupPairLeft(new GroupPairDto(dto.Group, groupPair.GroupUser.ToUserData())).ConfigureAwait(false);
 
-        var ident = await GetUserIdent(userUid).ConfigureAwait(false);
+        var onlineUsers = await GetOnlineIdents(groupPairsWithoutSelf.Select(p => p.GroupUserUID).ToList()).ConfigureAwait(false);
 
         var pairs = await GetAllPairInfo(userUid).ConfigureAwait(false);
 
         foreach (var groupUserPair in groupPairsWithoutSelf)
         {
-            await UserGroupLeave(groupUserPair, ident, pairs, userUid).ConfigureAwait(false);
+            await UserGroupLeave(groupUserPair, onlineUsers, pairs, userUid).ConfigureAwait(false);
         }
     }
 

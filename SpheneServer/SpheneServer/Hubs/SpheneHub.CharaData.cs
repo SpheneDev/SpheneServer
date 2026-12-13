@@ -15,7 +15,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<CharaDataFullDto?> CharaDataCreate()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         int uploadCount = DbContext.CharaData.Count(c => c.UploaderUID == UserUID);
         User user = DbContext.Users.Single(u => u.UID == UserUID);
@@ -54,7 +54,7 @@ public partial class SpheneHub
         await DbContext.CharaData.AddAsync(charaData).ConfigureAwait(false);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args("SUCCESS", charaDataId));
+        _logger.LogCall(SpheneHubLogger.Args("SUCCESS", charaDataId));
 
         return GetCharaDataFullDto(charaData);
     }
@@ -68,7 +68,7 @@ public partial class SpheneHub
 
         try
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("SUCCESS", id));
+            _logger.LogCall(SpheneHubLogger.Args("SUCCESS", id));
 
             DbContext.Remove(existingData);
             await DbContext.SaveChangesAsync().ConfigureAwait(false);
@@ -92,7 +92,7 @@ public partial class SpheneHub
             await DbContext.SaveChangesAsync().ConfigureAwait(false);
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args("SUCCESS", id));
+        _logger.LogCall(SpheneHubLogger.Args("SUCCESS", id));
 
         return GetCharaDataDownloadDto(charaData);
     }
@@ -102,7 +102,7 @@ public partial class SpheneHub
     {
         try
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("Validating hash", request.UserUID, request.DataHash));
+            _logger.LogCall(SpheneHubLogger.Args("Validating hash", request.UserUID, request.DataHash));
 
             var targetUid = request.UserUID?.Trim() ?? string.Empty;
             var requestedHash = request.DataHash?.Trim() ?? string.Empty;
@@ -159,7 +159,7 @@ public partial class SpheneHub
             var currentHash = await GetStoredHash(targetUid).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(currentHash))
             {
-                _logger.LogCallInfo(SpheneHubLogger.Args("Hash validation missing server hash", "Target:", targetUid));
+                _logger.LogCall(SpheneHubLogger.Args("Hash validation missing server hash", "Target:", targetUid));
                 return new CharacterDataHashValidationResponse
                 {
                     IsValid = false,
@@ -176,7 +176,7 @@ public partial class SpheneHub
         }
         catch (Exception ex)
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("Error validating hash", request.UserUID, request.DataHash, ex.Message));
+            _logger.LogCall(SpheneHubLogger.Args("Error validating hash", request.UserUID, request.DataHash, ex.Message));
             
             // Return a valid response to prevent client errors
             return new CharacterDataHashValidationResponse
@@ -211,7 +211,7 @@ public partial class SpheneHub
                 // Update existing hash
                 existingHash.Hash = hash;
                 existingHash.LastUpdated = DateTime.UtcNow;
-                _logger.LogCallInfo(SpheneHubLogger.Args("Updated existing hash", userUid, hash));
+                _logger.LogCall(SpheneHubLogger.Args("Updated existing hash", userUid, hash));
             }
             else
             {
@@ -225,15 +225,15 @@ public partial class SpheneHub
                 };
                 
                 DbContext.CharaDataHashes.Add(newHash);
-                _logger.LogCallInfo(SpheneHubLogger.Args("Created new hash", userUid, hash));
+                _logger.LogCall(SpheneHubLogger.Args("Created new hash", userUid, hash));
             }
             
             await DbContext.SaveChangesAsync().ConfigureAwait(false);
-            _logger.LogCallInfo(SpheneHubLogger.Args("Successfully stored hash", userUid, hash));
+            _logger.LogCall(SpheneHubLogger.Args("Successfully stored hash", userUid, hash));
         }
         catch (Exception ex)
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("Failed to store hash", userUid, hash, ex.Message));
+            _logger.LogCallWarning(SpheneHubLogger.Args("Failed to store hash", userUid, hash, ex.Message));
         }
     }
 
@@ -242,7 +242,7 @@ public partial class SpheneHub
     {
         var charaData = await GetCharaDataById(id, nameof(CharaDataGetMetainfo)).ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args("SUCCESS", id));
+        _logger.LogCall(SpheneHubLogger.Args("SUCCESS", id));
 
         return GetCharaDataMetaInfoDto(charaData);
     }
@@ -261,14 +261,14 @@ public partial class SpheneHub
             .Include(u => u.Poses)
             .AsSplitQuery()
             .Where(c => c.UploaderUID == UserUID).ToListAsync().ConfigureAwait(false);
-        _logger.LogCallInfo(SpheneHubLogger.Args("SUCCESS"));
+        _logger.LogCall(SpheneHubLogger.Args("SUCCESS"));
         return [.. ownCharaData.Select(GetCharaDataFullDto)];
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<CharaDataFullDto?> CharaDataAttemptRestore(string id)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(id));
+        _logger.LogCall(SpheneHubLogger.Args(id));
         var charaData = await DbContext.CharaData
             .Include(u => u.Files)
             .Include(u => u.FileSwaps)
@@ -317,7 +317,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<CharaDataMetaInfoDto>> CharaDataGetShared()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         List<CharaData> sharedCharaData = [];
         var groups = await DbContext.GroupPairs
@@ -353,7 +353,7 @@ public partial class SpheneHub
             sharedCharaData.Add(charaData);
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args("SUCCESS", sharedCharaData.Count));
+        _logger.LogCall(SpheneHubLogger.Args("SUCCESS", sharedCharaData.Count));
 
         return [.. sharedCharaData.Select(GetCharaDataMetaInfoDto)];
     }
@@ -653,7 +653,7 @@ public partial class SpheneHub
         {
             charaData.UpdatedDate = DateTime.UtcNow;
             await DbContext.SaveChangesAsync().ConfigureAwait(false);
-            _logger.LogCallInfo(SpheneHubLogger.Args("SUCCESS", anyChanges));
+            _logger.LogCall(SpheneHubLogger.Args("SUCCESS", anyChanges));
         }
 
         return GetCharaDataFullDto(charaData);

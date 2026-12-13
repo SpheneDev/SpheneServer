@@ -24,7 +24,7 @@ public class ShardFileCleanupService : IHostedService
 
     public async Task CleanUpTask(CancellationToken ct)
     {
-        _logger.LogInformation("Starting periodic cleanup task");
+        _logger.LogDebug("Starting periodic cleanup task");
 
         while (!ct.IsCancellationRequested)
         {
@@ -51,7 +51,7 @@ public class ShardFileCleanupService : IHostedService
             TimeOnly futureTime = new(now.Hour, now.Minute - now.Minute % cleanupCheckMinutes, 0);
             var span = futureTime.AddMinutes(cleanupCheckMinutes) - currentTime;
 
-            _logger.LogInformation("File Cleanup Complete, next run at {date}", now.Add(span));
+            _logger.LogDebug("File Cleanup Complete, next run at {date}", now.Add(span));
             await Task.Delay(span, ct).ConfigureAwait(false);
         }
     }
@@ -84,7 +84,7 @@ public class ShardFileCleanupService : IHostedService
 
         try
         {
-            _logger.LogInformation("Cleaning up files beyond the cache size limit of {cacheSizeLimit} GiB", sizeLimit);
+            _logger.LogDebug("Cleaning up files beyond the cache size limit of {cacheSizeLimit} GiB", sizeLimit);
             var allLocalFiles = Directory.EnumerateFiles(_cacheDir, "*", SearchOption.AllDirectories)
                 .Where(f => !f.EndsWith("dl", StringComparison.OrdinalIgnoreCase))
                 .Select(f => new FileInfo(f)).ToList()
@@ -98,7 +98,7 @@ public class ShardFileCleanupService : IHostedService
                 totalCacheSizeInBytes -= oldestFile.Length;
                 _metrics.DecGauge(MetricsAPI.GaugeFilesTotalSize, oldestFile.Length);
                 _metrics.DecGauge(MetricsAPI.GaugeFilesTotal);
-                _logger.LogInformation("Deleting {oldestFile} with size {size}MiB", oldestFile.FullName, ByteSize.FromBytes(oldestFile.Length).MebiBytes);
+                _logger.LogDebug("Deleting {oldestFile} with size {size}MiB", oldestFile.FullName, ByteSize.FromBytes(oldestFile.Length).MebiBytes);
                 oldestFile.Delete();
             }
         }
@@ -115,10 +115,10 @@ public class ShardFileCleanupService : IHostedService
             var unusedRetention = _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.UnusedFileRetentionPeriodInDays), 14);
             var forcedDeletionAfterHours = _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.ForcedDeletionOfFilesAfterHours), -1);
 
-            _logger.LogInformation("Cleaning up files older than {filesOlderThanDays} days", unusedRetention);
+            _logger.LogDebug("Cleaning up files older than {filesOlderThanDays} days", unusedRetention);
             if (forcedDeletionAfterHours > 0)
             {
-                _logger.LogInformation("Cleaning up files written to longer than {hours}h ago", forcedDeletionAfterHours);
+                _logger.LogDebug("Cleaning up files written to longer than {hours}h ago", forcedDeletionAfterHours);
             }
 
             var prevTime = DateTime.Now.Subtract(TimeSpan.FromDays(unusedRetention));
@@ -134,21 +134,21 @@ public class ShardFileCleanupService : IHostedService
                 {
                     _metrics.DecGauge(MetricsAPI.GaugeFilesTotalSize, file.Length);
                     _metrics.DecGauge(MetricsAPI.GaugeFilesTotal);
-                    _logger.LogInformation("File outdated: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
+                    _logger.LogDebug("File outdated: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
                     file.Delete();
                 }
                 else if (forcedDeletionAfterHours > 0 && file.LastWriteTime < prevTimeForcedDeletion)
                 {
                     _metrics.DecGauge(MetricsAPI.GaugeFilesTotalSize, file.Length);
                     _metrics.DecGauge(MetricsAPI.GaugeFilesTotal);
-                    _logger.LogInformation("File forcefully deleted: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
+                    _logger.LogDebug("File forcefully deleted: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
                     file.Delete();
                 }
                 else if (file.Length == 0 && !string.Equals(file.Extension, ".dl", StringComparison.OrdinalIgnoreCase))
                 {
                     _metrics.DecGauge(MetricsAPI.GaugeFilesTotalSize, file.Length);
                     _metrics.DecGauge(MetricsAPI.GaugeFilesTotal);
-                    _logger.LogInformation("File with size 0 deleted: {filename}", file.Name);
+                    _logger.LogDebug("File with size 0 deleted: {filename}", file.Name);
                     file.Delete();
                 }
 

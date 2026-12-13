@@ -69,7 +69,7 @@ public sealed class R2CleanupService : BackgroundService
     private async Task RunCleanupAsync(int retentionDays, CancellationToken ct)
     {
         var cutoff = DateTime.UtcNow - TimeSpan.FromDays(retentionDays);
-        _logger.LogInformation("R2 cleanup started: deleting objects not downloaded since {cutoff:u} ({days} days)", cutoff, retentionDays);
+        _logger.LogDebug("R2 cleanup started: deleting objects not downloaded since {cutoff:u} ({days} days)", cutoff, retentionDays);
 
         using var dbContext = await _dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
 
@@ -80,7 +80,7 @@ public sealed class R2CleanupService : BackgroundService
 
         if (allUploadedFiles.Count == 0)
         {
-            _logger.LogInformation("R2 cleanup: no uploaded files in DB");
+            _logger.LogDebug("R2 cleanup: no uploaded files in DB");
             return;
         }
 
@@ -107,12 +107,12 @@ public sealed class R2CleanupService : BackgroundService
 
         if (filesToDelete.Count == 0)
         {
-            _logger.LogInformation("R2 cleanup: no expired files found out of {total} total", allUploadedFiles.Count);
+            _logger.LogDebug("R2 cleanup: no expired files found out of {total} total", allUploadedFiles.Count);
             return;
         }
 
         var totalSize = filesToDelete.Sum(f => f.Size);
-        _logger.LogInformation("R2 cleanup: {expiredCount}/{totalCount} files to delete ({totalSizeMB:F1} MiB)",
+        _logger.LogDebug("R2 cleanup: {expiredCount}/{totalCount} files to delete ({totalSizeMB:F1} MiB)",
             filesToDelete.Count, allUploadedFiles.Count, totalSize / 1024.0 / 1024.0);
 
         var retainDbEntries = _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.R2RetainDatabaseEntries), true);
@@ -140,7 +140,7 @@ public sealed class R2CleanupService : BackgroundService
 
             if ((deleted + failed) % 500 == 0)
             {
-                _logger.LogInformation("R2 cleanup progress: deleted={deleted}, failed={failed}, remaining={remaining}",
+                _logger.LogDebug("R2 cleanup progress: deleted={deleted}, failed={failed}, remaining={remaining}",
                     deleted, failed, filesToDelete.Count - deleted - failed);
 
                 if (!retainDbEntries)
@@ -155,7 +155,7 @@ public sealed class R2CleanupService : BackgroundService
             await dbContext.SaveChangesAsync(ct).ConfigureAwait(false);
         }
 
-        _logger.LogInformation("R2 cleanup finished: deleted={deleted}, failed={failed}, totalExpired={totalExpired}",
+        _logger.LogDebug("R2 cleanup finished: deleted={deleted}, failed={failed}, totalExpired={totalExpired}",
             deleted, failed, filesToDelete.Count);
     }
 }

@@ -21,13 +21,13 @@ namespace SpheneServer.Hubs;
 public partial class SpheneHub
 {
     private static readonly string[] AllowedExtensionsForGamePaths = { ".mdl", ".tex", ".mtrl", ".tmb", ".pap", ".avfx", ".atex", ".sklb", ".eid", ".phyb", ".pbd", ".scd", ".skp", ".shpk" };
-    private static readonly Dictionary<string, bool> PenumbraReceivePreferences = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, SupporterStyleDto> SupporterStyles = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, bool> PenumbraReceivePreferences = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, SupporterStyleDto> SupporterStyles = new(StringComparer.Ordinal);
 
     [Authorize(Policy = "Identified")]
     public async Task UserAddPair(UserDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // don't allow adding nothing
         var uid = dto.User.UID.Trim().TrimStart('@');
@@ -68,7 +68,7 @@ public partial class SpheneHub
         // grab self create new client pair and save
         var user = await DbContext.Users.SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
 
         ClientPair wl = new ClientPair()
         {
@@ -187,7 +187,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task UserDelete()
     {
-        _logger.LogCallInfo();
+        _logger.LogInfo("deleted their account");
 
         var userEntry = await DbContext.Users.SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
         var secondaryUsers = await DbContext.Auth.Include(u => u.User).Where(u => u.PrimaryUserUID == UserUID).Select(c => c.User).ToListAsync().ConfigureAwait(false);
@@ -202,7 +202,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<OnlineUserIdentDto>> UserGetOnlinePairs(CensusDataDto? censusData)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         var allPairedUsers = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
         var pairs = await GetOnlineUsers(allPairedUsers).ConfigureAwait(false);
@@ -218,7 +218,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task UserUpdateGposeState(bool isInGpose)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args("IsInGpose:", isInGpose));
+        _logger.LogCall(SpheneHubLogger.Args("IsInGpose:", isInGpose));
 
         if (isInGpose)
             await _redis.AddAsync(GposeStateKey, "1", TimeSpan.FromHours(8)).ConfigureAwait(false);
@@ -235,7 +235,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<UserFullPairDto>> UserGetPairedClients()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         var pairs = await GetAllPairInfo(UserUID).ConfigureAwait(false);
         return pairs.Select(p =>
@@ -262,7 +262,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public Task UserUpdatePenumbraReceivePreference(bool allowMods)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args("AllowReceivingPenumbraMods", allowMods));
+        _logger.LogCall(SpheneHubLogger.Args("AllowReceivingPenumbraMods", allowMods));
         PenumbraReceivePreferences[UserUID] = allowMods;
         return NotifyPairedUsersAboutPenumbraPreferenceAsync(allowMods);
     }
@@ -270,11 +270,11 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task UserUpdateSupporterStyle(SupporterStyleDto? style)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         if (style == null)
         {
-            SupporterStyles.Remove(UserUID);
+            SupporterStyles.TryRemove(UserUID, out _);
         }
         else
         {
@@ -441,7 +441,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<UserProfileDto> UserGetProfile(UserDto user)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(user));
+        _logger.LogCall(SpheneHubLogger.Args(user));
 
         var requestedUid = await ResolveUidOrAliasAsync(user.User.UID).ConfigureAwait(false);
         if (requestedUid == null)
@@ -509,7 +509,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<UserProfileExtrasDto> UserGetProfileExtras(UserDto user)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(user));
+        _logger.LogCall(SpheneHubLogger.Args(user));
 
         var requestedUid = await ResolveUidOrAliasAsync(user.User.UID).ConfigureAwait(false);
         if (requestedUid == null)
@@ -592,7 +592,7 @@ public partial class SpheneHub
     public async Task<UserProfileGalleryImageDto?> UserUpsertProfileGalleryImage(
         UserProfileGalleryImageUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return null;
 
         var entity = dto.Id == 0 ? null : await DbContext.UserProfileGalleryImages
@@ -633,7 +633,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> UserDeleteProfileGalleryImage(UserProfileItemDeleteDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return false;
         var entity = await DbContext.UserProfileGalleryImages
             .SingleOrDefaultAsync(g => g.Id == dto.Id && g.UserUID == UserUID).ConfigureAwait(false);
@@ -648,7 +648,7 @@ public partial class SpheneHub
     public async Task<UserProfileGalleryAlbumDto?> UserUpsertProfileGalleryAlbum(
         UserProfileGalleryAlbumUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return null;
 
         var entity = dto.Id == 0 ? null : await DbContext.UserProfileGalleryAlbums
@@ -670,7 +670,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> UserDeleteProfileGalleryAlbum(UserProfileItemDeleteDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return false;
         var entity = await DbContext.UserProfileGalleryAlbums
             .SingleOrDefaultAsync(a => a.Id == dto.Id && a.UserUID == UserUID).ConfigureAwait(false);
@@ -688,7 +688,7 @@ public partial class SpheneHub
     public async Task<UserProfileGalleryImageLikeResultDto?> UserToggleProfileGalleryImageLike(
         UserProfileGalleryImageLikeDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return null;
 
         var image = await DbContext.UserProfileGalleryImages
@@ -744,7 +744,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<UserProfileBlogPostDto?> UserUpsertProfileBlogPost(UserProfileBlogPostUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return null;
 
         var entity = dto.Id == 0 ? null : await DbContext.UserProfileBlogPosts
@@ -813,7 +813,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task UserMarkBlogPostViewed(long postId)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(postId));
+        _logger.LogCall(SpheneHubLogger.Args(postId));
         var post = await DbContext.UserProfileBlogPosts.AsNoTracking()
             .Where(b => b.Id == postId)
             .Select(b => new { b.UserUID, b.Status, b.ScheduledForUtc, b.VisibilityScope })
@@ -852,7 +852,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> UserDeleteProfileBlogPost(UserProfileItemDeleteDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return false;
         var entity = await DbContext.UserProfileBlogPosts
             .SingleOrDefaultAsync(b => b.Id == dto.Id && b.UserUID == UserUID).ConfigureAwait(false);
@@ -896,13 +896,13 @@ public partial class SpheneHub
         var pairInfo = await GetPairInfo(UserUID, targetUid).ConfigureAwait(false);
         if (pairInfo == null || !pairInfo.IsSynced)
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("Character data refresh denied - users not synced", UserUID, targetUid));
+            _logger.LogCallWarning(SpheneHubLogger.Args("Character data refresh denied - users not synced", UserUID, targetUid));
             return;
         }
 
         if (pairInfo.OwnPermissions?.IsPaused == true || pairInfo.OtherPermissions?.IsPaused == true)
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("Character data refresh denied - paused pair", UserUID, targetUid));
+            _logger.LogCallWarning(SpheneHubLogger.Args("Character data refresh denied - paused pair", UserUID, targetUid));
             return;
         }
 
@@ -918,7 +918,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task UserPushData(UserCharaDataMessageDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto.CharaData.FileReplacements.Count));
+        _logger.LogCall(SpheneHubLogger.Args(dto.CharaData.FileReplacements.Count));
 
         // check for honorific containing . and /
         try
@@ -994,7 +994,7 @@ public partial class SpheneHub
             recipientUids = recipientUids.Where(uid => _userConnections.ContainsKey(uid)).ToList();
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(recipientUids.Count));
+        _logger.LogCall(SpheneHubLogger.Args(recipientUids.Count));
 
         // Get data hash from character data
         var dataHash = dto.CharaData.DataHash.Value;
@@ -1011,7 +1011,7 @@ public partial class SpheneHub
             _acknowledgmentSenders.AddOrUpdate(dataHash, new LegacyAckSender(UserUID, DateTime.UtcNow), (key, oldValue) => new LegacyAckSender(UserUID, DateTime.UtcNow));
             
             // Log session-based acknowledgment info
-            _logger.LogCallInfo(SpheneHubLogger.Args("Hash:", ShortLogToken(dataHash), "SessionId:", ShortLogToken(sessionId), "Recipients:", recipientUids.Count));
+            _logger.LogCall(SpheneHubLogger.Args("Hash:", ShortLogToken(dataHash), "SessionId:", ShortLogToken(sessionId), "Recipients:", recipientUids.Count));
         }
         
         var characterDataDto = new OnlineUserCharaDataDto(new UserData(UserUID), dto.CharaData)
@@ -1046,7 +1046,7 @@ public partial class SpheneHub
             return Task.CompletedTask;
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args("AckV2 - User:", UserUID, "Version:", acknowledgmentEventDto.ContractVersion));
+        _logger.LogCall(SpheneHubLogger.Args("AckV2 - User:", UserUID, "Version:", acknowledgmentEventDto.ContractVersion));
         LogAcknowledgmentStat(true, "v2", "accepted", acknowledgmentEventDto.Acknowledgment.DataHash, acknowledgmentEventDto.Acknowledgment.SessionId, acknowledgmentEventDto.Acknowledgment.Success, acknowledgmentEventDto.ContractVersion.ToString());
         return UserSendCharacterDataAcknowledgment(acknowledgmentEventDto.Acknowledgment);
     }
@@ -1073,7 +1073,7 @@ public partial class SpheneHub
         if (!string.IsNullOrWhiteSpace(acknowledgmentDto.User?.UID)
             && !string.Equals(acknowledgmentDto.User.UID, UserUID, StringComparison.Ordinal))
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("Acknowledgment sender field ignored - Claimed:", acknowledgmentDto.User.UID, "Actual:", UserUID));
+            _logger.LogCallWarning(SpheneHubLogger.Args("Acknowledgment sender field ignored - Claimed:", acknowledgmentDto.User.UID, "Actual:", UserUID));
             LogAcknowledgmentStat(true, "unknown", "sender_field_ignored", normalizedHash, normalizedSessionId, acknowledgmentDto.Success, acknowledgmentDto.User.UID);
         }
 
@@ -1105,14 +1105,14 @@ public partial class SpheneHub
                 LogAcknowledgmentStat(true, forwardedViaV2 ? "session_v2" : "session", "forwarded", forwardedHash, normalizedSessionId, acknowledgmentDto.Success, session.SenderUid);
                 
                 // Log individual acknowledgment
-                _logger.LogCallInfo(SpheneHubLogger.Args("SessionAck - User:", UserUID, "SessionId:", ShortLogToken(normalizedSessionId), "Remaining:", session.PendingRecipients.Count));
+                _logger.LogCall(SpheneHubLogger.Args("SessionAck - User:", UserUID, "SessionId:", ShortLogToken(normalizedSessionId), "Remaining:", session.PendingRecipients.Count));
                 
                 // Check if all recipients have acknowledged
                 if (_batchAcknowledgmentTracker.IsSessionCompleted(normalizedSessionId))
                 {
                     _batchAcknowledgmentTracker.CompleteSession(normalizedSessionId);
                     RememberSessionAcknowledgmentCompletion(session.SenderUid, forwardedHash);
-                    _logger.LogCallInfo(SpheneHubLogger.Args("SessionComplete - SessionId:", ShortLogToken(normalizedSessionId)));
+                    _logger.LogCall(SpheneHubLogger.Args("SessionComplete - SessionId:", ShortLogToken(normalizedSessionId)));
                     LogAcknowledgmentStat(true, "session", "completed", forwardedHash, normalizedSessionId, acknowledgmentDto.Success, null);
                 }
             }
@@ -1142,7 +1142,7 @@ public partial class SpheneHub
             {
                 _batchAcknowledgmentTracker.CompleteSession(sessionByHash.SessionId);
                 RememberSessionAcknowledgmentCompletion(sessionByHash.SenderUid, forwardedHash);
-                _logger.LogCallInfo(SpheneHubLogger.Args("SessionComplete - SessionId:", ShortLogToken(sessionByHash.SessionId)));
+                _logger.LogCall(SpheneHubLogger.Args("SessionComplete - SessionId:", ShortLogToken(sessionByHash.SessionId)));
                 LogAcknowledgmentStat(true, "session_by_hash", "completed", forwardedHash, sessionByHash.SessionId, acknowledgmentDto.Success, null);
             }
         }
@@ -1192,7 +1192,7 @@ public partial class SpheneHub
             var forwardedViaV2 = await SendAcknowledgmentToSenderAsync(originalSenderUid, forwardedAcknowledgment).ConfigureAwait(false);
             LogAcknowledgmentStat(true, forwardedViaV2 ? "legacy_v2" : "legacy", "forwarded", normalizedHash, string.Empty, acknowledgmentDto.Success, originalSenderUid);
             
-            _logger.LogCallInfo(SpheneHubLogger.Args("LegacyAck - User:", UserUID, "Hash:", ShortLogToken(normalizedHash)));
+            _logger.LogCall(SpheneHubLogger.Args("LegacyAck - User:", UserUID, "Hash:", ShortLogToken(normalizedHash)));
         }
         else
         {
@@ -1227,7 +1227,7 @@ public partial class SpheneHub
 
         if (success)
         {
-            _logger.LogCallInfo(args);
+            _logger.LogCall(args);
             return;
         }
 
@@ -1306,7 +1306,7 @@ public partial class SpheneHub
         }
         if (!pairExists)
         {
-            _logger.LogCallDebug(SpheneHubLogger.Args("Visibility report ignored - no pair", dto.Reporter.UID, dto.Target.UID));
+            _logger.LogCall(SpheneHubLogger.Args("Visibility report ignored - no pair", dto.Reporter.UID, dto.Target.UID));
             return;
         }
 
@@ -1326,18 +1326,18 @@ public partial class SpheneHub
                 }
             }
 
-            _logger.LogCallInfo(SpheneHubLogger.Args("Mutual visibility updated", dto.Reporter.UID, dto.Target.UID, result.Dto.IsMutuallyVisible));
+            _logger.LogCall(SpheneHubLogger.Args("Mutual visibility updated", dto.Reporter.UID, dto.Target.UID, result.Dto.IsMutuallyVisible));
         }
         else
         {
-            _logger.LogCallDebug(SpheneHubLogger.Args("Visibility report processed", dto.Reporter.UID, dto.Target.UID));
+            _logger.LogCall(SpheneHubLogger.Args("Visibility report processed", dto.Reporter.UID, dto.Target.UID));
         }
     }
 
     [Authorize(Policy = "Identified")]
     public async Task UserRemovePair(UserDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return;
 
@@ -1358,7 +1358,7 @@ public partial class SpheneHub
         var reverseRemains = await DbContext.ClientPairs.AsNoTracking()
             .AnyAsync(p => p.UserUID == dto.User.UID && p.OtherUserUID == UserUID)
             .ConfigureAwait(false);
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success",
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success",
             "ReversePairRemains=" + reverseRemains));
 
         await Clients.User(UserUID).Client_UserRemoveClientPair(dto).ConfigureAwait(false);
@@ -1400,7 +1400,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task UserSetProfile(UserProfileDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) throw new HubException("Cannot modify profile data for anyone but yourself");
 
@@ -1652,11 +1652,11 @@ public partial class SpheneHub
         bool statusChanged = ownPermissions.Any(p => p.AckYou != ackYou);
         if (!statusChanged)
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("NO_CHANGE", UserUID, ackYou));
+            _logger.LogCall(SpheneHubLogger.Args("NO_CHANGE", UserUID, ackYou));
             return; // No change needed, avoid unnecessary database updates and network traffic
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(ackYou));
+        _logger.LogCall(SpheneHubLogger.Args(ackYou));
 
         // Update permissions in memory - only update own AckYou
         foreach (var permission in ownPermissions)

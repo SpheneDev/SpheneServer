@@ -38,7 +38,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<AliasAvailabilityResult> UserCheckAliasAvailability(string alias)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         var normalized = NormalizeAlias(alias);
         if (!IsAliasFormatValid(normalized)) return AliasAvailabilityResult.Invalid;
@@ -49,7 +49,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SetAliasResult> UserSetAlias(string alias)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(alias));
+        _logger.LogCall(SpheneHubLogger.Args(alias));
 
         var user = await DbContext.Users.SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(user.Alias)) return SetAliasResult.AlreadySet;
@@ -70,14 +70,14 @@ public partial class SpheneHub
 
         Context.Items[OnboardingFilter.OnboardedItemKey] = true;
 
-        _logger.LogCallInfo(SpheneHubLogger.Args("Alias set", normalized));
+        _logger.LogCall(SpheneHubLogger.Args("Alias set", normalized));
         return SetAliasResult.Success;
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<SetAliasResult> UserRenameAlias(string newAlias)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(newAlias));
+        _logger.LogCall(SpheneHubLogger.Args(newAlias));
 
         var user = await DbContext.Users.SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
         if (string.IsNullOrEmpty(user.Alias)) return SetAliasResult.Invalid;
@@ -112,7 +112,7 @@ public partial class SpheneHub
             return SetAliasResult.Taken;
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args("Alias renamed", normalized));
+        _logger.LogCall(SpheneHubLogger.Args("Alias renamed", normalized));
         await PushIdentityUpdateToPairedUsersAsync(user).ConfigureAwait(false);
         return SetAliasResult.Success;
     }
@@ -120,7 +120,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task UserSetDisplayName(string? displayName)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(displayName));
+        _logger.LogCall(SpheneHubLogger.Args(displayName));
 
         var user = await DbContext.Users.SingleAsync(u => u.UID == UserUID).ConfigureAwait(false);
         var normalized = DisplayNameNormalizer.Normalize(displayName);

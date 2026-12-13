@@ -12,7 +12,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<UserHousingPropertyDto>> UserGetHousingProperties()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         var properties = await DbContext.UserHousingProperties
             .Where(p => p.UserUID == UserUID)
@@ -41,7 +41,7 @@ public partial class SpheneHub
             UpdatedAt = p.UpdatedAt
         }).ToList();
 
-        _logger.LogCallInfo(SpheneHubLogger.Args($"Returning {result.Count} housing properties"));
+        _logger.LogCall(SpheneHubLogger.Args($"Returning {result.Count} housing properties"));
         return result;
     }
 
@@ -50,7 +50,7 @@ public partial class SpheneHub
     {
         // Add explicit entry logging to verify method is called
         Console.WriteLine($"[SERVER DEBUG] UserSetHousingProperty called with: {dto.Location}");
-        _logger.LogCallInfo(SpheneHubLogger.Args("METHOD_ENTRY", dto.Location.ToString()));
+        _logger.LogCall(SpheneHubLogger.Args("METHOD_ENTRY", dto.Location.ToString()));
 
         try
         {
@@ -130,7 +130,7 @@ public partial class SpheneHub
                 UpdatedAt = existingProperty.UpdatedAt
             };
 
-            _logger.LogCallInfo(SpheneHubLogger.Args("Success"));
+            _logger.LogCall(SpheneHubLogger.Args("Success"));
             return result;
         }
         catch (Exception ex)
@@ -143,7 +143,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> UserDeleteHousingProperty(LocationInfo location)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(location));
+        _logger.LogCall(SpheneHubLogger.Args(location));
         
         // Add debug logging to trace search parameters
         _logger.LogDebug($"UserDeleteHousingProperty: Searching for property - UserUID: {UserUID}, ServerId: {location.ServerId}, MapId: {location.MapId}, TerritoryId: {location.TerritoryId}, DivisionId: {location.DivisionId}, WardId: {location.WardId}, HouseId: {location.HouseId}, RoomId: {location.RoomId}");
@@ -163,14 +163,14 @@ public partial class SpheneHub
 
         if (property == null)
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args("Property not found"));
+            _logger.LogCall(SpheneHubLogger.Args("Property not found"));
             return false;
         }
 
         DbContext.UserHousingProperties.Remove(property);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args("Success"));
+        _logger.LogCall(SpheneHubLogger.Args("Success"));
         return true;
     }
 }

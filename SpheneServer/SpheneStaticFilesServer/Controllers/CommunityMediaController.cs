@@ -195,7 +195,7 @@ public class CommunityMediaController : ControllerBase
                 _logger.LogWarning("R2 copy for community media {file} timed out; file remains on local cache", hash);
             }
         }
-        _logger.LogInformation("{user}|{file}: Community media stored", uploaderUid, hash);
+        _logger.LogDebug("{user}|{file}: Community media stored", uploaderUid, hash);
         return Ok();
     }
 }

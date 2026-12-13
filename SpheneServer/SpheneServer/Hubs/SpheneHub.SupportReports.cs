@@ -32,7 +32,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SupportReportSubmitResultDto> UserSubmitSupportReport(SupportReportSubmitDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto?.ClientVersion, dto?.CompressedPayload?.Length ?? 0));
+        _logger.LogCall(SpheneHubLogger.Args(dto?.ClientVersion, dto?.CompressedPayload?.Length ?? 0));
         if (!SupportReportsEnabled) return new(false, "support-reports-disabled", null, null);
         if (dto == null) return new(false, "empty-report", null, null);
         if (dto.FormatVersion != SupportReportFormatVersion) return new(false, "unsupported-format", null, null);
@@ -78,7 +78,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<SupportReportSummaryDto>> AdminGetSupportReports(int skip = 0, int take = 25, bool includeReviewed = true)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(skip, take));
+        _logger.LogCall(SpheneHubLogger.Args(skip, take));
         if (!await IsAdminUser().ConfigureAwait(false)) return [];
         skip = Math.Clamp(skip, 0, 100000);
         take = Math.Clamp(take, 1, 100);
@@ -110,7 +110,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SupportReportDetailDto?> AdminGetSupportReport(long id)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(id));
+        _logger.LogCall(SpheneHubLogger.Args(id));
         if (!await IsAdminUser().ConfigureAwait(false)) return null;
         var r = await DbContext.SupportReports.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id).ConfigureAwait(false);
         if (r == null) return null;
@@ -122,7 +122,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> AdminSetSupportReportStatus(long id, SupportReportStatus status)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(id, status));
+        _logger.LogCall(SpheneHubLogger.Args(id, status));
         if (!await IsAdminUser().ConfigureAwait(false)) return false;
         if (!Enum.IsDefined(status)) return false;
         var report = await DbContext.SupportReports.SingleOrDefaultAsync(x => x.Id == id).ConfigureAwait(false);
@@ -140,7 +140,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> AdminDeleteSupportReport(long id)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(id));
+        _logger.LogCall(SpheneHubLogger.Args(id));
         if (!await IsAdminUser().ConfigureAwait(false)) return false;
         var report = await DbContext.SupportReports.SingleOrDefaultAsync(x => x.Id == id).ConfigureAwait(false);
         if (report == null) return false;

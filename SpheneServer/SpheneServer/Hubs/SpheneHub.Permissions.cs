@@ -15,7 +15,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Authenticated")]
     public async Task UserUpdateDefaultPermissions(DefaultPermissionsDto defaultPermissions)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(defaultPermissions));
+        _logger.LogCall(SpheneHubLogger.Args(defaultPermissions));
 
         var permissions = await DbContext.UserDefaultPreferredPermissions.SingleAsync(u => u.UserUID == UserUID).ConfigureAwait(false);
 
@@ -36,7 +36,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task SetBulkPermissions(BulkPermissionsDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(
+        _logger.LogCall(SpheneHubLogger.Args(
             "Individual", string.Join(';', dto.AffectedUsers.Select(g => g.Key + ":" + g.Value)),
             "Group", string.Join(';', dto.AffectedGroups.Select(g => g.Key + ":" + g.Value))));
 
@@ -47,6 +47,7 @@ public partial class SpheneHub
         // get all current pairs in any form
         var allUsers = await GetAllPairInfo(UserUID).ConfigureAwait(false);
         var ownDefaultPerms = await DbContext.UserDefaultPreferredPermissions.SingleAsync(u => u.UserUID == UserUID).ConfigureAwait(false);
+        var onlineIdents = await GetOnlineIdents(dto.AffectedUsers.Select(k => k.Key).ToList()).ConfigureAwait(false);
 
         foreach (var user in dto.AffectedUsers)
         {
@@ -85,7 +86,7 @@ public partial class SpheneHub
             // check if pause change and send online or offline respectively
             if (pauseChange && !pairData.OtherPermissions.IsPaused)
             {
-                var otherCharaIdent = await GetUserIdent(user.Key).ConfigureAwait(false);
+                onlineIdents.TryGetValue(user.Key, out var otherCharaIdent);
 
                 if (UserCharaIdent == null || otherCharaIdent == null) continue;
 
@@ -149,9 +150,10 @@ public partial class SpheneHub
 
             if (wasPaused == groupPreferredPermissions.IsPaused) continue;
 
+            var groupOnlineIdents = await GetOnlineIdents(affectedGroupPairs.Select(k => k.Key).ToList()).ConfigureAwait(false);
             foreach (var groupUserPair in affectedGroupPairs)
             {
-                var groupUserIdent = await GetUserIdent(groupUserPair.Key).ConfigureAwait(false);
+                groupOnlineIdents.TryGetValue(groupUserPair.Key, out var groupUserIdent);
                 if (!string.IsNullOrEmpty(groupUserIdent) && !groupUserPair.Value.OtherPermissions.IsPaused)
                 {
                     // if we changed to paused and other was not paused before, we send offline

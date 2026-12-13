@@ -40,16 +40,28 @@ public sealed class SpheneConfigurationServiceServer<T> : IDisposable, IConfigur
             var isRemote = prop.GetCustomAttributes(typeof(RemoteConfigurationAttribute), true).Any();
             var getValueMethod = GetType().GetMethod(nameof(GetValue)).MakeGenericMethod(prop.PropertyType);
             var value = isRemote ? getValueMethod.Invoke(this, new[] { prop.Name }) : prop.GetValue(_config.CurrentValue);
-            if (typeof(IEnumerable).IsAssignableFrom(prop.PropertyType) && !typeof(string).IsAssignableFrom(prop.PropertyType))
+            object? rendered = StringUtils.IsSensitiveProperty(prop.Name)
+                ? "<redacted>"
+                : FormatValue(value, prop.PropertyType);
+            sb.AppendLine($"{prop.Name} (IsRemote: {isRemote}) => {rendered}");
+        }
+        return sb.ToString();
+    }
+
+    private static object? FormatValue(object? value, Type propertyType)
+    {
+        if (!typeof(IEnumerable).IsAssignableFrom(propertyType) || typeof(string).IsAssignableFrom(propertyType))
+        {
+            return value;
+        }
+        var enumVal = (IEnumerable?)value;
+        var sb = new StringBuilder();
+        if (enumVal != null)
+        {
+            foreach (var listVal in enumVal)
             {
-                var enumVal = (IEnumerable)value;
-                value = string.Empty;
-                foreach (var listVal in enumVal)
-                {
-                    value += listVal.ToString() + ", ";
-                }
+                sb.Append(listVal).Append(", ");
             }
-            sb.AppendLine($"{prop.Name} (IsRemote: {isRemote}) => {value}");
         }
         return sb.ToString();
     }

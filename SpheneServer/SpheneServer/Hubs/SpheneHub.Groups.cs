@@ -24,7 +24,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GroupBanUser(GroupPairDto dto, string reason)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, reason));
+        _logger.LogCall(SpheneHubLogger.Args(dto, reason));
 
         if (!await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageBans).ConfigureAwait(false)) return;
 
@@ -52,13 +52,13 @@ public partial class SpheneHub
 
         await GroupRemoveUser(dto).ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetAreaBoundConsent(AreaBoundJoinConsentRequestDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Validate that the area-bound syncshell exists
         var binding = await DbContext.AreaBoundSyncshells
@@ -104,7 +104,7 @@ public partial class SpheneHub
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
         return true;
     }
 
@@ -147,7 +147,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GroupChangeGroupPermissionState(GroupPermissionDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageSettings).ConfigureAwait(false)) return;
 
@@ -182,7 +182,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GroupChangeOwnership(GroupPairDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isOwner, group) = await TryValidateOwner(dto.Group.GID).ConfigureAwait(false);
         if (!isOwner) return;
@@ -200,7 +200,7 @@ public partial class SpheneHub
         newOwnerPair.IsModerator = false;
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
 
         var groupPairs = await DbContext.GroupPairs.Where(p => p.GroupGID == dto.Group.GID).Select(p => p.GroupUserUID).AsNoTracking().ToListAsync().ConfigureAwait(false);
 
@@ -210,12 +210,12 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupChangePassword(GroupPasswordDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isOwner, group) = await TryValidateOwner(dto.Group.GID).ConfigureAwait(false);
         if (!isOwner || dto.Password.Length < 10) return false;
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
 
         group.HashedPassword = StringUtils.Sha256String(dto.Password);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
@@ -226,7 +226,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetAlias(GroupAliasDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Owner/mod or a staff role carrying ManagePage - the shell name is
         // part of the community identity delegated staff maintain.
@@ -269,14 +269,14 @@ public partial class SpheneHub
         var updatedGroupData = group.ToGroupData();
         await Clients.Users(groupPairs).Client_GroupSendInfo(new GroupInfoDto(updatedGroupData, group.Owner.ToUserData(), group.ToEnum())).ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
         return true;
     }
 
     [Authorize(Policy = "Identified")]
     public async Task GroupClear(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (hasRights, group) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
         if (!hasRights) return;
@@ -286,17 +286,18 @@ public partial class SpheneHub
 
         await Clients.Users(notPinned.Select(g => g.GroupUserUID)).Client_GroupDelete(new GroupDto(group.ToGroupData())).ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
 
         DbContext.GroupPairs.RemoveRange(notPinned);
+
+        var onlineIdents = await GetOnlineIdents(groupPairs.Select(g => g.GroupUserUID).ToList()).ConfigureAwait(false);
 
         foreach (var pair in notPinned)
         {
             await Clients.Users(groupPairs.Where(p => p.IsPinned || p.IsModerator).Select(g => g.GroupUserUID))
                 .Client_GroupPairLeft(new GroupPairDto(dto.Group, pair.GroupUser.ToUserData())).ConfigureAwait(false);
 
-            var pairIdent = await GetUserIdent(pair.GroupUserUID).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(pairIdent)) continue;
+            if (!onlineIdents.ContainsKey(pair.GroupUserUID)) continue;
 
             var allUserPairs = await GetAllPairInfo(pair.GroupUserUID).ConfigureAwait(false);
 
@@ -305,7 +306,7 @@ public partial class SpheneHub
 
             foreach (var groupUserPair in groupPairs.Where(p => !string.Equals(p.GroupUserUID, pair.GroupUserUID, StringComparison.Ordinal)))
             {
-                await UserGroupLeave(pair, pairIdent, allUserPairs, pair.GroupUserUID).ConfigureAwait(false);
+                await UserGroupLeave(groupUserPair, onlineIdents, allUserPairs, pair.GroupUserUID).ConfigureAwait(false);
             }
         }
 
@@ -315,7 +316,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<GroupJoinDto> GroupCreate(GroupCreateDto? dto = null)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         var existingGroupsByUser = await DbContext.Groups.CountAsync(u => u.OwnerUID == UserUID).ConfigureAwait(false);
         var existingJoinedGroups = await DbContext.GroupPairs.CountAsync(u => u.GroupUserUID == UserUID).ConfigureAwait(false);
         if (existingGroupsByUser >= _maxExistingGroupsByUser || existingJoinedGroups >= _maxJoinedGroupsByUser)
@@ -393,7 +394,7 @@ public partial class SpheneHub
                 StaffState: new SyncshellStaffStateDto([], [])))
             .ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(gid));
+        _logger.LogInfo("created group {gid}", gid);
 
         return new GroupJoinDto(newGroup.ToGroupData(), passwd, initialPrefPermissions.ToEnum());
     }
@@ -401,7 +402,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<string>> GroupCreateTempInvite(GroupDto dto, int amount)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, amount));
+        _logger.LogCall(SpheneHubLogger.Args(dto, amount));
         List<string> inviteCodes = new();
         List<GroupTempInvite> tempInvites = new();
         if (!await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageInvites).ConfigureAwait(false)) return new();
@@ -439,7 +440,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GroupDelete(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (hasRights, group) = await TryValidateOwner(dto.Group.GID).ConfigureAwait(false);
         if (!hasRights || group == null)
@@ -448,7 +449,7 @@ public partial class SpheneHub
             return;
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
 
         var groupPairs = await DbContext.GroupPairs.Where(p => p.GroupGID == dto.Group.GID).ToListAsync().ConfigureAwait(false);
         DbContext.RemoveRange(groupPairs);
@@ -463,7 +464,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<BannedGroupUserDto>> GroupGetBannedUsers(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageBans).ConfigureAwait(false))
         {
@@ -486,7 +487,7 @@ public partial class SpheneHub
                     ? bannerAlias
                     : b.BannedByUID)).ToList();
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, bannedGroupUsers.Count));
+        _logger.LogCall(SpheneHubLogger.Args(dto, bannedGroupUsers.Count));
 
         return bannedGroupUsers;
     }
@@ -496,7 +497,7 @@ public partial class SpheneHub
     {
         var aliasOrGid = dto.Group.GID.Trim();
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var group = await DbContext.Groups.Include(g => g.Owner).AsNoTracking().SingleOrDefaultAsync(g => g.GID == aliasOrGid || g.Alias == aliasOrGid).ConfigureAwait(false);
         if (group == null)
@@ -551,7 +552,7 @@ public partial class SpheneHub
     {
         var aliasOrGid = dto.Group.GID.Trim();
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var group = await DbContext.Groups.Include(g => g.Owner).AsNoTracking().SingleOrDefaultAsync(g => g.GID == aliasOrGid || g.Alias == aliasOrGid).ConfigureAwait(false);
         if (group == null) return false;
@@ -574,7 +575,7 @@ public partial class SpheneHub
 
         if (oneTimeInvite != null)
         {
-            _logger.LogCallInfo(SpheneHubLogger.Args(aliasOrGid, "TempInvite", oneTimeInvite.Invite));
+            _logger.LogCall(SpheneHubLogger.Args(aliasOrGid, "TempInvite", oneTimeInvite.Invite));
             DbContext.Remove(oneTimeInvite);
         }
 
@@ -634,7 +635,7 @@ public partial class SpheneHub
 
         await DbContext.GroupPairs.AddAsync(newPair).ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(aliasOrGid, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(aliasOrGid, "Success"));
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
@@ -782,7 +783,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<int> GroupPrune(GroupDto dto, int days, bool execute)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, days, execute));
+        _logger.LogCall(SpheneHubLogger.Args(dto, days, execute));
 
         var (hasRights, group) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
         if (!hasRights) return -1;
@@ -813,7 +814,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GroupRemoveUser(GroupPairDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Kicking rides ManageMembers or ManageBans - banning removes too.
         if (!await HasCommunityRights(dto.Group.GID,
@@ -830,7 +831,7 @@ public partial class SpheneHub
         if (!userExists) return;
 
         if (groupPair.IsModerator || string.Equals(group.OwnerUID, dto.User.UID, StringComparison.Ordinal)) return;
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
 
         DbContext.GroupPairs.Remove(groupPair);
 
@@ -849,8 +850,8 @@ public partial class SpheneHub
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        var userIdent = await GetUserIdent(dto.User.UID).ConfigureAwait(false);
-        if (userIdent == null)
+        var onlineIdents = await GetOnlineIdents(groupPairs.Select(p => p.GroupUserUID).ToList()).ConfigureAwait(false);
+        if (!onlineIdents.ContainsKey(dto.User.UID))
         {
             await DbContext.SaveChangesAsync().ConfigureAwait(false);
             return;
@@ -861,7 +862,7 @@ public partial class SpheneHub
         var userPairs = await GetAllPairInfo(dto.User.UID).ConfigureAwait(false);
         foreach (var groupUserPair in groupPairs)
         {
-            await UserGroupLeave(groupUserPair, userIdent, userPairs, dto.User.UID).ConfigureAwait(false);
+            await UserGroupLeave(groupUserPair, onlineIdents, userPairs, dto.User.UID).ConfigureAwait(false);
         }
 
         if (staffRows.Count > 0)
@@ -875,7 +876,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GroupSetUserInfo(GroupPairUserInfoDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (userExists, userPair) = await TryValidateUserInGroup(dto.Group.GID, dto.User.UID).ConfigureAwait(false);
         if (!userExists) return;
@@ -910,7 +911,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<GroupFullInfoDto>> GroupsGetAll()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         var groups = await DbContext.GroupPairs.Include(g => g.Group).Include(g => g.Group.Owner).Where(g => g.GroupUserUID == UserUID).AsNoTracking().ToListAsync().ConfigureAwait(false);
         var memberGids = groups.Select(g => g.GroupGID).Distinct(StringComparer.Ordinal).ToList();
@@ -1141,7 +1142,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GroupUnbanUser(GroupPairDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageBans).ConfigureAwait(false)) return;
 
@@ -1151,13 +1152,13 @@ public partial class SpheneHub
         DbContext.Remove(banEntry);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetAreaBinding(AreaBoundSyncshellDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isOwner, group) = await TryValidateOwner(dto.Group.GID).ConfigureAwait(false);
         if (!isOwner) return false;
@@ -1252,14 +1253,14 @@ public partial class SpheneHub
         // Broadcast configuration update to all connected clients
         await Clients.All.Client_AreaBoundSyncshellConfigurationUpdate().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
         return true;
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupRemoveAreaLocation(GroupDto dto, int locationId)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, locationId));
+        _logger.LogCall(SpheneHubLogger.Args(dto, locationId));
 
         var (isOwner, group) = await TryValidateOwner(dto.GID).ConfigureAwait(false);
         if (!isOwner) return false;
@@ -1284,14 +1285,14 @@ public partial class SpheneHub
         // This will trigger the client to re-evaluate if users should still be in the syncshell
         await Clients.All.Client_AreaBoundSyncshellConfigurationUpdate().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, locationId, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, locationId, "Success"));
         return true;
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDisableAreaBinding(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isOwner, group) = await TryValidateOwner(dto.GID).ConfigureAwait(false);
         if (!isOwner) return false;
@@ -1307,14 +1308,14 @@ public partial class SpheneHub
         // Broadcast configuration update to all connected clients
         await Clients.All.Client_AreaBoundSyncshellConfigurationUpdate().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success - Converted to normal syncshell"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success - Converted to normal syncshell"));
         return true;
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupRemoveAreaBinding(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var (isOwner, group) = await TryValidateOwner(dto.GID).ConfigureAwait(false);
         if (!isOwner) return false;
@@ -1329,14 +1330,14 @@ public partial class SpheneHub
         // Broadcast configuration update to all connected clients
         await Clients.All.Client_AreaBoundSyncshellConfigurationUpdate().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
         return true;
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<List<AreaBoundSyncshellDto>> GroupGetAreaBoundSyncshells()
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args());
+        _logger.LogCall(SpheneHubLogger.Args());
 
         var areaBoundSyncshells = await DbContext.AreaBoundSyncshells
             .Include(a => a.Group)
@@ -1389,14 +1390,14 @@ public partial class SpheneHub
             result.Add(dto);
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args($"Returning {result.Count} area-bound syncshells"));
+        _logger.LogCall(SpheneHubLogger.Args($"Returning {result.Count} area-bound syncshells"));
         return result;
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupRequestAreaBoundJoin(AreaBoundJoinRequestDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Validate that the area-bound syncshell exists and is active
         var binding = await DbContext.AreaBoundSyncshells
@@ -1472,14 +1473,14 @@ public partial class SpheneHub
             await JoinUserToGroup(dto.User.UID, binding.Group, GroupUserPreferredPermissions.NoneSet).ConfigureAwait(false);
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
         return true;
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupCheckAreaBoundConsent(string syncshellGID)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(syncshellGID));
+        _logger.LogCall(SpheneHubLogger.Args(syncshellGID));
 
         // Validate that the area-bound syncshell exists
         var binding = await DbContext.AreaBoundSyncshells
@@ -1497,7 +1498,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupResetAreaBoundConsent(string syncshellGID)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(syncshellGID));
+        _logger.LogCall(SpheneHubLogger.Args(syncshellGID));
 
         // Validate that the area-bound syncshell exists
         var binding = await DbContext.AreaBoundSyncshells
@@ -1537,14 +1538,14 @@ public partial class SpheneHub
             }
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(syncshellGID, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(syncshellGID, "Success"));
         return true;
     }
 
     [Authorize(Policy = "Identified")]
     public async Task GroupRespondToAreaBoundJoin(AreaBoundJoinResponseDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Validate that the user is the owner of the group
         var (isOwner, group) = await TryValidateOwner(dto.Group.GID).ConfigureAwait(false);
@@ -1558,13 +1559,13 @@ public partial class SpheneHub
         {
             if (!group.InvitesEnabled)
             {
-                _logger.LogCallInfo(SpheneHubLogger.Args("Join blocked: group is locked", dto.Group.GID, dto.User.UID));
+                _logger.LogCall(SpheneHubLogger.Args("Join blocked: group is locked", dto.Group.GID, dto.User.UID));
                 return;
             }
             await JoinUserToGroup(dto.User.UID, group, GroupUserPreferredPermissions.NoneSet).ConfigureAwait(false);
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto, "Success"));
+        _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
     }
 
     private async Task JoinUserToGroup(string userUID, Group group, GroupUserPreferredPermissions preferredPermissions)
@@ -1628,7 +1629,7 @@ public partial class SpheneHub
         await DbContext.GroupPairs.AddAsync(newPair).ConfigureAwait(false);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        _logger.LogCallInfo(SpheneHubLogger.Args($"User {userUID} joined group {group.GID}", "Success"));
+        _logger.LogCall(SpheneHubLogger.Args($"User {userUID} joined group {group.GID}", "Success"));
 
         // Send group info to the new member
         var groupInfos = await DbContext.GroupPairs.Where(u => u.GroupGID == group.GID && (u.IsPinned || u.IsModerator))
@@ -1644,6 +1645,7 @@ public partial class SpheneHub
             .Where(p => p.GroupGID == group.GID && p.GroupUserUID != userUID).ToListAsync().ConfigureAwait(false);
 
         var userPairsAfterJoin = await GetAllPairInfo(userUID).ConfigureAwait(false);
+        var newUserIdent = await GetUserIdent(userUID).ConfigureAwait(false);
 
         // Handle permissions and notifications for existing group members
         foreach (var pair in groupPairs)
@@ -1751,7 +1753,6 @@ public partial class SpheneHub
                 && !otherPermissionToSelf.IsPaused && !ownPermissionsToOther.IsPaused)
             {
                 var groupUserIdent = await GetUserIdent(pair.GroupUserUID).ConfigureAwait(false);
-                var newUserIdent = await GetUserIdent(userUID).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(groupUserIdent) && !string.IsNullOrEmpty(newUserIdent))
                 {
                     await Clients.User(userUID).Client_UserSendOnline(await CreateOnlineIdentDtoAsync(pair.ToUserData(), groupUserIdent).ConfigureAwait(false)).ConfigureAwait(false);
@@ -1766,10 +1767,11 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task BroadcastAreaBoundSyncshells(LocationInfo userLocation)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(userLocation));
+        _logger.LogCall(SpheneHubLogger.Args(userLocation));
 
         // Find all area-bound syncshells that have locations matching the user's location
         var areaBoundSyncshells = await DbContext.AreaBoundSyncshells
+            .AsNoTracking()
             .Include(a => a.Group)
             .Include(a => a.Locations)
             .Where(a => a.AutoBroadcastEnabled)
@@ -1910,13 +1912,13 @@ public partial class SpheneHub
                 syncshell.GroupGID, UserUID, userLocation);
         }
 
-        _logger.LogCallInfo(SpheneHubLogger.Args(userLocation, $"Broadcasted {matchingSyncshells.Count} syncshells"));
+        _logger.LogCall(SpheneHubLogger.Args(userLocation, $"Broadcasted {matchingSyncshells.Count} syncshells"));
     }
 
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellWelcomePageDto?> GroupGetWelcomePage(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Validate user is a member of the group
         var groupPair = await DbContext.GroupPairs
@@ -1950,7 +1952,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetWelcomePage(SyncshellWelcomePageUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Validate user is the owner or moderator of the group
         var (hasRights, group) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
@@ -1992,7 +1994,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDeleteWelcomePage(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Validate user is the owner or moderator of the group
         var (hasRights, group) = await TryValidateGroupModeratorOrOwner(dto.Group.GID).ConfigureAwait(false);
@@ -2016,7 +2018,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellProfileDto?> GroupGetSyncshellProfile(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Validate user is a member of the group
         var groupPair = await DbContext.GroupPairs
@@ -2058,7 +2060,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetSyncshellProfile(SyncshellProfileUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         // Owner/mod or a staff role carrying ManagePage
         var hasRights = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManagePage).ConfigureAwait(false);
@@ -2140,7 +2142,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityDto?> GroupGetCommunity(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
         var groupPair = await DbContext.GroupPairs
@@ -2378,7 +2380,7 @@ public partial class SpheneHub
     /// </summary>
     public async Task<SyncshellProfileDto?> GroupGetCommunityProfile(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var isMember = await DbContext.GroupPairs.AsNoTracking()
             .AnyAsync(gp => gp.GroupGID == dto.Group.GID && gp.GroupUserUID == UserUID)
@@ -2415,7 +2417,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetCommunityDestination(SyncshellCommunityDestinationUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var hasRights = await HasCommunityRights(dto.Group.GID,
             SyncshellStaffPermission.ManagePage).ConfigureAwait(false);
@@ -2467,7 +2469,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetCommunity(SyncshellCommunityUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var hasRights = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManagePage).ConfigureAwait(false);
         if (!hasRights) return false;
@@ -2553,7 +2555,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<SyncshellDirectoryEntryDto>> GroupGetCommunityDirectory()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         var listed = await DbContext.SyncshellWelcomePages
             .Where(w => w.IsListedPublicly && w.IsEnabled)
@@ -2617,7 +2619,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetSyncshellFavorite(GroupDto dto, bool favorite)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var viewable = await DbContext.SyncshellWelcomePages.AsNoTracking()
             .AnyAsync(w => w.GroupGID == dto.Group.GID && w.IsListedPublicly && w.IsEnabled)
@@ -2653,7 +2655,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<SyncshellDirectoryEntryDto>> GroupGetFavorites()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         var favorites = await DbContext.SyncshellFavorites.AsNoTracking()
             .Where(f => f.UserUID == UserUID)
@@ -2730,7 +2732,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityFeedDto> GroupGetCommunityFeed()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         var gids = await DbContext.GroupPairs.AsNoTracking()
             .Where(gp => gp.GroupUserUID == UserUID)
@@ -2949,7 +2951,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityDto?> GroupGetPublicCommunity(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var groupPair = await DbContext.GroupPairs
             .SingleOrDefaultAsync(gp => gp.GroupGID == dto.Group.GID && gp.GroupUserUID == UserUID)
@@ -3076,7 +3078,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellNewsPostDto?> GroupUpsertCommunityNews(SyncshellNewsPostUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var hasRights = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageNews).ConfigureAwait(false);
         if (!hasRights) return null;
@@ -3144,7 +3146,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellGalleryImageDto?> GroupUpsertCommunityGalleryImage(SyncshellGalleryImageUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var hasRights = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageGallery).ConfigureAwait(false);
         if (!hasRights) return null;
@@ -3218,7 +3220,7 @@ public partial class SpheneHub
     public async Task<SyncshellGalleryImageLikeDto?> GroupToggleCommunityGalleryImageLike(
         SyncshellGalleryImageLikeDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var image = await DbContext.SyncshellCommunityGallery
             .SingleOrDefaultAsync(g => g.Id == dto.ImageId && g.GroupGID == dto.Group.GID)
@@ -3288,7 +3290,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellGalleryAlbumDto?> GroupUpsertCommunityGalleryAlbum(SyncshellGalleryAlbumUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var hasRights = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageGallery).ConfigureAwait(false);
         if (!hasRights) return null;
@@ -3331,7 +3333,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDeleteCommunityGalleryAlbum(SyncshellCommunityItemDeleteDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var hasRights = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageGallery).ConfigureAwait(false);
         if (!hasRights) return false;
@@ -3359,7 +3361,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellStaffRoleDto?> GroupUpsertCommunityStaffRole(SyncshellStaffRoleUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await CanManageStaffRoles(dto.Group.GID).ConfigureAwait(false)) return null;
 
@@ -3393,7 +3395,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDeleteCommunityStaffRole(SyncshellCommunityItemDeleteDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await CanManageStaffRoles(dto.Group.GID).ConfigureAwait(false)) return false;
 
@@ -3427,7 +3429,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupRevokeOwnStaffAffiliation(GroupDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         var assignments = await DbContext.SyncshellCommunityStaffAssignments
             .Where(a => a.GroupGID == dto.Group.GID && a.UserUID == UserUID)
@@ -3445,7 +3447,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetCommunityStaffAssignment(SyncshellStaffAssignmentUpdateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
 
         if (!await CanManageStaffRoles(dto.Group.GID).ConfigureAwait(false)) return false;
 

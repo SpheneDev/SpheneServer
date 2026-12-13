@@ -58,7 +58,7 @@ public class ServerTokenGenerator
 
         _tokenDictionary[signingKey] = rawData;
 
-        _logger.LogInformation("Generated Token: {data}", rawData);
+        _logger.LogInformation("Generated service token for shard {shard}", _configuration.CurrentValue.ShardName);
 
         return rawData;
     }

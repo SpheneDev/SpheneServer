@@ -110,7 +110,7 @@ public class SpheneCensus : IHostedService
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Loading XIVAPI data");
+        _logger.LogDebug("Loading XIVAPI data");
 
         using HttpClient client = new HttpClient();
 
@@ -139,7 +139,7 @@ public class SpheneCensus : IHostedService
             var id = short.Parse(fields[0], CultureInfo.InvariantCulture);
             var name = fields[1];
             if (string.IsNullOrEmpty(name) || id == 0) continue;
-            _logger.LogInformation("DC: ID: {id}, Name: {name}", id, name);
+            _logger.LogDebug("DC: ID: {id}, Name: {name}", id, name);
             _dcs[id] = name;
         }
 
@@ -167,7 +167,7 @@ public class SpheneCensus : IHostedService
             var isPublic = bool.Parse(fields[6]);
             if (!_dcs.ContainsKey(dc) || !isPublic) continue;
             _worlds[id] = (name, dc);
-            _logger.LogInformation("World: ID: {id}, Name: {name}, DC: {dc}", id, name, dc);
+            _logger.LogDebug("World: ID: {id}, Name: {name}, DC: {dc}", id, name, dc);
         }
 
         var races = await TryDownloadXivapiCsvAsync(client, "Race.csv", cancellationToken).ConfigureAwait(false);
@@ -192,7 +192,7 @@ public class SpheneCensus : IHostedService
             var name = fields[1];
             if (string.IsNullOrEmpty(name) || id == 0) continue;
             _races[id] = name;
-            _logger.LogInformation("Race: ID: {id}, Name: {name}", id, name);
+            _logger.LogDebug("Race: ID: {id}, Name: {name}", id, name);
         }
 
         var tribe = await TryDownloadXivapiCsvAsync(client, "Tribe.csv", cancellationToken).ConfigureAwait(false);
@@ -217,13 +217,16 @@ public class SpheneCensus : IHostedService
             var name = fields[1];
             if (string.IsNullOrEmpty(name) || id == 0) continue;
             _tribes[id] = name;
-            _logger.LogInformation("Tribe: ID: {id}, Name: {name}", id, name);
+            _logger.LogDebug("Tribe: ID: {id}, Name: {name}", id, name);
         }
 
         _gender[0] = "Male";
         _gender[1] = "Female";
 
         _gauge = Metrics.CreateGauge("sphene_census", "sphene informational census data", new[] { "dc", "world", "gender", "race", "subrace" });
+
+        _logger.LogInformation("Census data loaded: {dcs} DCs, {worlds} worlds, {races} races, {tribes} tribes",
+            _dcs.Count, _worlds.Count, _races.Count, _tribes.Count);
         }
         catch (Exception ex)
         {

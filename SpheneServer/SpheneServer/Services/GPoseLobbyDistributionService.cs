@@ -99,12 +99,16 @@ public sealed class GPoseLobbyDistributionService : IHostedService, IDisposable
             try
             {
                 await DistributeWorldData(token).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error during World Data Distribution");
             }
-            await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
         }
     }
 
@@ -115,12 +119,16 @@ public sealed class GPoseLobbyDistributionService : IHostedService, IDisposable
             try
             {
                 await DistributePoseData(token).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error during Pose Data Distribution");
             }
-            await Task.Delay(TimeSpan.FromSeconds(10), token).ConfigureAwait(false);
         }
     }
 

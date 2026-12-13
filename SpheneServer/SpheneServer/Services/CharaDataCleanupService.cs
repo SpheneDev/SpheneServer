@@ -22,21 +22,40 @@ public class CharaDataCleanupService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        _logger.LogInformation("CharaData Cleanup Service started");
         while (!ct.IsCancellationRequested)
         {
-            using (var db = await _dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
+            try
             {
-                var dateTime = DateTime.UtcNow;
-                var expiredData = await db.CharaData.Where(c => c.ExpiryDate <= DateTime.UtcNow).ToListAsync(cancellationToken: ct).ConfigureAwait(false);
+                using (var db = await _dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
+                {
+                    var removed = await db.CharaData
+                        .Where(c => c.ExpiryDate <= DateTime.UtcNow)
+                        .ExecuteDeleteAsync(cancellationToken: ct).ConfigureAwait(false);
 
-                _logger.LogInformation("Removing {count} expired Chara Data entries", expiredData.Count);
+                    if (removed > 0)
+                    {
+                        _logger.LogInformation("Removed {count} expired Chara Data entries", removed);
+                    }
+                }
 
-                db.RemoveRange(expiredData);
-                await db.SaveChangesAsync(ct).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromHours(12), ct).ConfigureAwait(false);
             }
-
-            await Task.Delay(TimeSpan.FromHours(12), ct).ConfigureAwait(false);
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "CharaData cleanup pass failed, retrying in 1 hour");
+                try
+                {
+                    await Task.Delay(TimeSpan.FromHours(1), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
         }
     }
 }

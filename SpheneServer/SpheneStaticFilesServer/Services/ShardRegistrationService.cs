@@ -78,7 +78,7 @@ public class ShardRegistrationService : IHostedService
     private async Task ShardHeartbeat(CancellationToken ct)
     {
         Uri mainServer = _configurationService.GetValue<Uri>(nameof(StaticFilesServerConfiguration.MainFileServerAddress));
-        _logger.LogInformation("Running heartbeat against Main {server}", mainServer);
+        _logger.LogDebug("Running heartbeat against Main {server}", mainServer);
 
         using var heartBeat = await _httpClient.PostAsync(new Uri(mainServer, SpheneFiles.Main + "/shardHeartbeat"), null, ct).ConfigureAwait(false);
         heartBeat.EnsureSuccessStatusCode();
@@ -89,9 +89,9 @@ public class ShardRegistrationService : IHostedService
         Uri mainServer = _configurationService.GetValue<Uri>(nameof(StaticFilesServerConfiguration.MainFileServerAddress));
         _logger.LogInformation("Registering Shard with Main {server}", mainServer);
         var config = _configurationService.GetValue<ShardConfiguration>(nameof(StaticFilesServerConfiguration.ShardConfiguration));
-        _logger.LogInformation("Config Value {varName}: {value}", nameof(ShardConfiguration.Continents), string.Join(", ", config.Continents));
-        _logger.LogInformation("Config Value {varName}: {value}", nameof(ShardConfiguration.FileMatch), config.FileMatch);
-        _logger.LogInformation("Config Value {varName}: {value}", nameof(ShardConfiguration.RegionUris), string.Join("; ", config.RegionUris.Select(k => k.Key + ":" + k.Value)));
+        _logger.LogDebug("Config Value {varName}: {value}", nameof(ShardConfiguration.Continents), string.Join(", ", config.Continents));
+        _logger.LogDebug("Config Value {varName}: {value}", nameof(ShardConfiguration.FileMatch), config.FileMatch);
+        _logger.LogDebug("Config Value {varName}: {value}", nameof(ShardConfiguration.RegionUris), string.Join("; ", config.RegionUris.Select(k => k.Key + ":" + k.Value)));
 
         using var register = await _httpClient.PostAsJsonAsync(new Uri(mainServer, SpheneFiles.Main + "/shardRegister"), config, ct).ConfigureAwait(false);
         register.EnsureSuccessStatusCode();

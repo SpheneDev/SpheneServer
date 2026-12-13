@@ -74,8 +74,10 @@ public class Program
     /// </summary>
     private static void MigrateProfileThemeRowFx(SpheneDbContext context, ILogger logger)
     {
-        var patched = 0;
-        foreach (var profile in context.UserProfileData)
+        // Read untracked so the once-per-boot scan does not hydrate every profile
+        // into the change tracker; only rows needing the baseline get written.
+        var patches = new List<(string UserUID, string Theme)>();
+        foreach (var profile in context.UserProfileData.AsNoTracking().Select(p => new { p.UserUID, p.ProfileTheme }))
         {
             var theme = profile.ProfileTheme;
             JsonObject obj;
@@ -105,14 +107,19 @@ public class Program
             {
                 continue;
             }
-            profile.ProfileTheme = obj.ToJsonString();
-            patched++;
+            patches.Add((profile.UserUID, obj.ToJsonString()));
         }
 
-        if (patched > 0)
+        foreach (var (userUid, theme) in patches)
         {
-            context.SaveChanges();
-            logger.LogInformation("Profile theme migration: applied the Pulse+Glow row baseline to {count} profiles", patched);
+            context.UserProfileData
+                .Where(p => p.UserUID == userUid)
+                .ExecuteUpdate(s => s.SetProperty(p => p.ProfileTheme, theme));
+        }
+
+        if (patches.Count > 0)
+        {
+            logger.LogInformation("Profile theme migration: applied the Pulse+Glow row baseline to {count} profiles", patches.Count);
         }
     }
 

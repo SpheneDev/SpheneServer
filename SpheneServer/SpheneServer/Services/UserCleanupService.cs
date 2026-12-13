@@ -38,27 +38,45 @@ public class UserCleanupService : IHostedService
     {
         while (!ct.IsCancellationRequested)
         {
-            using (var dbContext = await _SpheneDbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
+            try
             {
+                using (var dbContext = await _SpheneDbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
+                {
 
-                CleanUpOutdatedLodestoneAuths(dbContext);
+                    CleanUpOutdatedLodestoneAuths(dbContext);
 
-                await PurgeUnusedAccounts(dbContext).ConfigureAwait(false);
+                    await PurgeUnusedAccounts(dbContext).ConfigureAwait(false);
 
-                await PurgeTempInvites(dbContext).ConfigureAwait(false);
+                    await PurgeTempInvites(dbContext).ConfigureAwait(false);
 
-                await PurgeExpiredSupportReports(dbContext, ct).ConfigureAwait(false);
+                    await PurgeExpiredSupportReports(dbContext, ct).ConfigureAwait(false);
 
-                dbContext.SaveChanges();
+                    await dbContext.SaveChangesAsync(ct).ConfigureAwait(false);
+                }
+
+                var now = DateTime.Now;
+                TimeOnly currentTime = new(now.Hour, now.Minute, now.Second);
+                TimeOnly futureTime = new(now.Hour, now.Minute - now.Minute % 10, 0);
+                var span = futureTime.AddMinutes(10) - currentTime;
+
+                await Task.Delay(span, ct).ConfigureAwait(false);
             }
-
-            var now = DateTime.Now;
-            TimeOnly currentTime = new(now.Hour, now.Minute, now.Second);
-            TimeOnly futureTime = new(now.Hour, now.Minute - now.Minute % 10, 0);
-            var span = futureTime.AddMinutes(10) - currentTime;
-
-            _logger.LogInformation("User Cleanup Complete, next run at {date}", now.Add(span));
-            await Task.Delay(span, ct).ConfigureAwait(false);
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "User cleanup pass failed, retrying in 10 minutes");
+                try
+                {
+                    await Task.Delay(TimeSpan.FromMinutes(10), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
         }
     }
 
@@ -84,8 +102,10 @@ public class UserCleanupService : IHostedService
     {
         try
         {
-            var tempInvites = await dbContext.GroupTempInvites.ToListAsync().ConfigureAwait(false);
-            dbContext.RemoveRange(tempInvites.Where(i => i.ExpirationDate < DateTime.UtcNow));
+            var removed = await dbContext.GroupTempInvites
+                .Where(i => i.ExpirationDate < DateTime.UtcNow)
+                .ExecuteDeleteAsync().ConfigureAwait(false);
+            if (removed > 0) _logger.LogInformation("Purged {count} expired temp invites", removed);
         }
         catch (Exception ex)
         {
@@ -101,22 +121,15 @@ public class UserCleanupService : IHostedService
             {
                 var usersOlderThanDays = _configuration.GetValueOrDefault(nameof(ServerConfiguration.PurgeUnusedAccountsPeriodInDays), 14);
                 var maxGroupsByUser = _configuration.GetValueOrDefault(nameof(ServerConfiguration.MaxGroupUserCount), 3);
+                var cutoff = DateTime.UtcNow - TimeSpan.FromDays(usersOlderThanDays);
 
-                _logger.LogInformation("Cleaning up users older than {usersOlderThanDays} days", usersOlderThanDays);
-
-                var allUsers = dbContext.Users.Where(u => string.IsNullOrEmpty(u.Alias)).ToList();
-                List<User> usersToRemove = new();
-                foreach (var user in allUsers)
-                {
-                    if (user.LastLoggedIn < DateTime.UtcNow - TimeSpan.FromDays(usersOlderThanDays))
-                    {
-                        _logger.LogInformation("User outdated: {userUID}", user.UID);
-                        usersToRemove.Add(user);
-                    }
-                }
+                var usersToRemove = await dbContext.Users
+                    .Where(u => string.IsNullOrEmpty(u.Alias) && u.LastLoggedIn < cutoff)
+                    .ToListAsync().ConfigureAwait(false);
 
                 foreach (var user in usersToRemove)
                 {
+                    _logger.LogDebug("User outdated: {userUID}", user.UID);
                     await SharedDbFunctions.PurgeUser(_logger, user, dbContext, maxGroupsByUser).ConfigureAwait(false);
                 }
             }
@@ -131,19 +144,14 @@ public class UserCleanupService : IHostedService
     {
         try
         {
-            _logger.LogInformation($"Cleaning up expired lodestone authentications");
-            var lodestoneAuths = dbContext.LodeStoneAuth.Include(u => u.User).Where(a => a.StartedAt != null).ToList();
-            List<LodeStoneAuth> expiredAuths = new List<LodeStoneAuth>();
-            foreach (var auth in lodestoneAuths)
-            {
-                if (auth.StartedAt < DateTime.UtcNow - TimeSpan.FromMinutes(15))
-                {
-                    expiredAuths.Add(auth);
-                }
-            }
+            var cutoff = DateTime.UtcNow - TimeSpan.FromMinutes(15);
+            var expiredAuths = dbContext.LodeStoneAuth.Include(u => u.User)
+                .Where(a => a.StartedAt != null && a.StartedAt < cutoff).ToList();
+            if (expiredAuths.Count == 0) return;
 
             dbContext.Users.RemoveRange(expiredAuths.Where(u => u.User != null).Select(a => a.User));
             dbContext.RemoveRange(expiredAuths);
+            _logger.LogInformation("Purged {count} expired lodestone authentications", expiredAuths.Count);
         }
         catch (Exception ex)
         {
@@ -207,7 +215,7 @@ public class UserCleanupService : IHostedService
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        _cleanupCts.Cancel();
+        _cleanupCts?.Cancel();
 
         return Task.CompletedTask;
     }

@@ -57,7 +57,7 @@ public class JwtController : AuthControllerBase
                 return Unauthorized("Your XIV service account is banned from using the service.");
             }
 
-            Logger.LogInformation("RenewToken:SUCCESS:{id}:{ident}", uid, ident);
+            Logger.LogDebug("RenewToken:SUCCESS:{id}:{ident}", uid, ident);
             return await CreateJwtFromId(uid, ident, alias);
         }
         catch (Exception ex)

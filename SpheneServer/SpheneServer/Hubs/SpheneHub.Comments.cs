@@ -132,7 +132,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<CommunityCommentDto?> UpsertComment(CommentUpsertDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         if (dto.CommentId is > 0)
         {
             var existing = await DbContext.CommunityComments.AsNoTracking()
@@ -183,7 +183,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> DeleteComment(CommentUpsertDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         if (dto.CommentId is not > 0) return false;
         var existing = await DbContext.CommunityComments.AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == dto.CommentId.Value).ConfigureAwait(false);
@@ -218,7 +218,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<CommunityCommentDto?> SetCommentModeration(CommentModerationDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         var access = await ResolveCommentTargetAsync(dto.TargetKind, dto.TargetId,
             dto.OwnerUid, dto.Group?.GID).ConfigureAwait(false);
         var scope = access.ModerationScope;
@@ -286,7 +286,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<ReactionSummaryDto> SetReaction(ReactionSetDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         var (kind, hostId, access, comment) = await ResolveReactionTargetAsync(dto)
             .ConfigureAwait(false);
         if (access == null || !access.CanView)
@@ -474,7 +474,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> ReportContent(ReportCreateDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto));
+        _logger.LogCall(SpheneHubLogger.Args(dto));
         var (commentKind, hostId) = dto.TargetKind switch
         {
             ReportTargetKind.Comment => ((CommentTargetKind?)null, 0L),
@@ -616,7 +616,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> UserSetNotificationMutes(long disabledKindsMask)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(disabledKindsMask));
+        _logger.LogCall(SpheneHubLogger.Args(disabledKindsMask));
         var user = await DbContext.Users.SingleOrDefaultAsync(u => u.UID == UserUID)
             .ConfigureAwait(false);
         if (user == null) return false;

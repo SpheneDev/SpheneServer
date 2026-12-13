@@ -57,7 +57,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<string> GposeLobbyCreate()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
         var alreadyInLobby = await GetUserGposeLobby().ConfigureAwait(false);
         if (!string.IsNullOrEmpty(alreadyInLobby))
         {
@@ -81,7 +81,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<UserData>> GposeLobbyJoin(string lobbyId)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
         var existingLobbyId = await GetUserGposeLobby().ConfigureAwait(false);
         if (!string.IsNullOrEmpty(existingLobbyId))
             await GposeLobbyLeave().ConfigureAwait(false);
@@ -111,7 +111,7 @@ public partial class SpheneHub
         if (string.IsNullOrEmpty(lobbyId))
             return true;
 
-        _logger.LogCallInfo();
+        _logger.LogCall();
 
         var lobbyUsers = await GetUsersInLobby(lobbyId, true).ConfigureAwait(false);
         await RemoveUserFromLobby(lobbyId, lobbyUsers).ConfigureAwait(false);
@@ -122,7 +122,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GposeLobbyPushCharacterData(CharaDataDownloadDto charaDataDownloadDto)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
         var lobbyId = await GetUserGposeLobby().ConfigureAwait(false);
         if (string.IsNullOrEmpty(lobbyId))
             return;
@@ -134,7 +134,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GposeLobbyPushPoseData(PoseData poseData)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
         var lobbyId = await GetUserGposeLobby().ConfigureAwait(false);
         if (string.IsNullOrEmpty(lobbyId))
             return;
@@ -145,7 +145,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task GposeLobbyPushWorldData(WorldData worldData)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
         var lobbyId = await GetUserGposeLobby().ConfigureAwait(false);
         if (string.IsNullOrEmpty(lobbyId))
             return;

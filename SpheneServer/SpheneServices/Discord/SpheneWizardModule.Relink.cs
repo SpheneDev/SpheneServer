@@ -255,9 +255,9 @@ public partial class SpheneWizardModule
                 else
                 {
                     services.DiscordVerifiedUsers[userid] = false;
-                    _logger.LogInformation("Relink: Could not verify {userid} from lodestone {lodestone}, did not find authString: {authString}, status code was: {code}",
-                        userid, services.DiscordRelinkLodestoneMapping[userid], authString, response.StatusCode);
-                    await _botServices.LogToChannel($"<@{userid}> RELINK VERIFY: Failed: No Authstring ({authString}). (<{url}>)").ConfigureAwait(false);
+                    _logger.LogInformation("Relink: Could not verify {userid} from lodestone {lodestone}, authString not found on profile, status code was: {code}",
+                        userid, services.DiscordRelinkLodestoneMapping[userid], response.StatusCode);
+                    await _botServices.LogToChannel($"<@{userid}> RELINK VERIFY: Failed: Authstring not found on profile. (<{url}>)").ConfigureAwait(false);
                 }
             }
             else

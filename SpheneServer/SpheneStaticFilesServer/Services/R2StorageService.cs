@@ -52,7 +52,7 @@ public sealed class R2StorageService
         hash = hash.ToUpperInvariant();
         if (_uploadsInFlight.TryAdd(hash, Task.Run(() => UploadAsync(hash, localFilePath))))
         {
-            _logger.LogInformation("R2 upload queued: {hash}", hash);
+            _logger.LogDebug("R2 upload queued: {hash}", hash);
         }
     }
 
@@ -81,7 +81,7 @@ public sealed class R2StorageService
         try
         {
             var key = BuildObjectKey(hash);
-            _logger.LogInformation("R2 upload starting: {hash} => {bucket}/{key}", hash, bucket, key);
+            _logger.LogDebug("R2 upload starting: {hash} => {bucket}/{key}", hash, bucket, key);
             await client.PutObjectAsync(new PutObjectRequest
             {
                 BucketName = bucket,
@@ -91,7 +91,7 @@ public sealed class R2StorageService
                 DisablePayloadSigning = true
             }, ct).ConfigureAwait(false);
 
-            _logger.LogInformation("R2 upload completed: {hash} => {bucket}/{key}", hash, bucket, key);
+            _logger.LogDebug("R2 upload completed: {hash} => {bucket}/{key}", hash, bucket, key);
             return true;
         }
         finally
@@ -119,7 +119,7 @@ public sealed class R2StorageService
         var key = BuildObjectKey(hash);
         try
         {
-            _logger.LogInformation("R2 download starting: {hash} => {bucket}/{key}", hash, bucket, key);
+            _logger.LogDebug("R2 download starting: {hash} => {bucket}/{key}", hash, bucket, key);
             using var getResponse = await client.GetObjectAsync(new GetObjectRequest
             {
                 BucketName = bucket,
@@ -132,7 +132,7 @@ public sealed class R2StorageService
                 await getResponse.ResponseStream.CopyToAsync(output, ct).ConfigureAwait(false);
             }
             File.Move(tempFileName, destinationFilePath, true);
-            _logger.LogInformation("R2 download completed: {hash} => {path}", hash, destinationFilePath);
+            _logger.LogDebug("R2 download completed: {hash} => {path}", hash, destinationFilePath);
             return true;
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
@@ -254,7 +254,7 @@ public sealed class R2StorageService
         }
         while (continuationToken != null && !ct.IsCancellationRequested);
 
-        _logger.LogInformation("R2 list completed: {count} objects in bucket {bucket}", objects.Count, bucket);
+        _logger.LogDebug("R2 list completed: {count} objects in bucket {bucket}", objects.Count, bucket);
         return objects;
     }
 
@@ -289,7 +289,7 @@ public sealed class R2StorageService
                 Key = key
             }, ct).ConfigureAwait(false);
 
-            _logger.LogInformation("R2 object deleted: {bucket}/{key}", bucket, key);
+            _logger.LogDebug("R2 object deleted: {bucket}/{key}", bucket, key);
             return true;
         }
         catch (Exception ex)

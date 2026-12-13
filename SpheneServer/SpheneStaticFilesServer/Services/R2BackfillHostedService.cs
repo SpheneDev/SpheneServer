@@ -43,7 +43,7 @@ public sealed class R2BackfillHostedService : IHostedService
         {
             _cts.Cancel();
         }
-        catch
+        catch (ObjectDisposedException)
         {
         }
 
@@ -136,7 +136,7 @@ public sealed class R2BackfillHostedService : IHostedService
 
             if (processed % 1000 == 0)
             {
-                _logger.LogInformation("R2 backfill progress. processed={processed}, uploaded={uploaded}, skippedMissingLocal={skipped}", processed, uploaded, skipped);
+                _logger.LogDebug("R2 backfill progress. processed={processed}, uploaded={uploaded}, skippedMissingLocal={skipped}", processed, uploaded, skipped);
             }
         }
 

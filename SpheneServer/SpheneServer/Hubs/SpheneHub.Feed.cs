@@ -40,7 +40,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityFeedPageDto> GroupGetCommunityFeedPage(FeedPageRequestDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto.Take));
+        _logger.LogCall(SpheneHubLogger.Args(dto.Take));
 
         var gids = await DbContext.GroupPairs.AsNoTracking()
             .Where(gp => gp.GroupUserUID == UserUID)
@@ -136,7 +136,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityFeedItemDto?> GroupGetNextCommunityEvent()
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
         var gids = await DbContext.GroupPairs.AsNoTracking()
             .Where(gp => gp.GroupUserUID == UserUID)
             .Select(gp => gp.GroupGID)
@@ -189,7 +189,7 @@ public partial class SpheneHub
     public async Task<SyncshellCommunityFeedPageDto> UserGetProfileActivity(
         string targetUid, FeedPageRequestDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto.Take));
+        _logger.LogCall(SpheneHubLogger.Args(dto.Take));
         var empty = new SyncshellCommunityFeedPageDto([], null);
         if (string.IsNullOrWhiteSpace(targetUid)) return empty;
 

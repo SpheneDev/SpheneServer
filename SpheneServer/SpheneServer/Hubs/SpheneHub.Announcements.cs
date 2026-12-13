@@ -17,7 +17,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<AnnouncementDto>> GetAnnouncements(int skip = 0, int take = 20)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
         var page = await _announcementWriter.ListAsync(skip, take).ConfigureAwait(false);
         return [.. page];
     }
@@ -29,7 +29,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<List<AnnouncementDto>> AdminGetAnnouncements(int skip = 0, int take = 50)
     {
-        _logger.LogCallInfo();
+        _logger.LogCall();
         var user = await GetStaffUser().ConfigureAwait(false);
         if (user == null)
         {
@@ -47,7 +47,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<long?> AdminCreateAnnouncement(AnnouncementUpsertDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto?.Title));
+        _logger.LogCall(SpheneHubLogger.Args(dto?.Title));
         var user = await GetStaffUser().ConfigureAwait(false);
         if (user == null)
         {
@@ -69,7 +69,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> AdminUpdateAnnouncement(AnnouncementUpsertDto dto)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(dto?.Id, dto?.Title));
+        _logger.LogCall(SpheneHubLogger.Args(dto?.Id, dto?.Title));
         var user = await GetStaffUser().ConfigureAwait(false);
         if (user == null)
         {
@@ -90,7 +90,7 @@ public partial class SpheneHub
     [Authorize(Policy = "Identified")]
     public async Task<bool> AdminDeleteAnnouncement(long id)
     {
-        _logger.LogCallInfo(SpheneHubLogger.Args(id));
+        _logger.LogCall(SpheneHubLogger.Args(id));
         var user = await GetStaffUser().ConfigureAwait(false);
         if (user == null)
         {

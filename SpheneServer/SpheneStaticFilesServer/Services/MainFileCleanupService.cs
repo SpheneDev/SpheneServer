@@ -55,7 +55,7 @@ public class MainFileCleanupService : IHostedService
 
         try
         {
-            _logger.LogInformation("Cleaning up files beyond the cache size limit of {cacheSizeLimit} GiB", sizeLimit);
+            _logger.LogDebug("Cleaning up files beyond the cache size limit of {cacheSizeLimit} GiB", sizeLimit);
             var allLocalFiles = files
                 .OrderBy(f => f.LastAccessTimeUtc).ToList();
             var totalCacheSizeInBytes = allLocalFiles.Sum(s => s.Length);
@@ -65,7 +65,7 @@ public class MainFileCleanupService : IHostedService
                 var oldestFile = allLocalFiles[0];
                 allLocalFiles.RemoveAt(0);
                 totalCacheSizeInBytes -= oldestFile.Length;
-                _logger.LogInformation("Deleting {oldestFile} with size {size}MiB", oldestFile.FullName, ByteSize.FromBytes(oldestFile.Length).MebiBytes);
+                _logger.LogDebug("Deleting {oldestFile} with size {size}MiB", oldestFile.FullName, ByteSize.FromBytes(oldestFile.Length).MebiBytes);
                 oldestFile.Delete();
                 FileCache f = new() { Hash = oldestFile.Name.ToUpperInvariant() };
                 if (deleteFromDb)
@@ -92,7 +92,7 @@ public class MainFileCleanupService : IHostedService
                 _metrics.DecGauge(MetricsAPI.GaugeFilesTotalSize, file.Length);
                 _metrics.DecGauge(MetricsAPI.GaugeFilesTotal);
                 file.Delete();
-                _logger.LogInformation("File not in DB, deleting: {fileName}", file.Name);
+                _logger.LogDebug("File not in DB, deleting: {fileName}", file.Name);
                 allPhysicalFiles.Remove(file);
             }
 
@@ -107,10 +107,10 @@ public class MainFileCleanupService : IHostedService
     {
         try
         {
-            _logger.LogInformation("Cleaning up files older than {filesOlderThanDays} days", unusedRetention);
+            _logger.LogDebug("Cleaning up files older than {filesOlderThanDays} days", unusedRetention);
             if (forcedDeletionAfterHours > 0)
             {
-                _logger.LogInformation("Cleaning up files written to longer than {hours}h ago", forcedDeletionAfterHours);
+                _logger.LogDebug("Cleaning up files written to longer than {hours}h ago", forcedDeletionAfterHours);
             }
 
             // clean up files in DB but not on disk or last access is expired
@@ -160,7 +160,7 @@ public class MainFileCleanupService : IHostedService
             var coldStorageDir = _configuration.GetValue<string>(nameof(StaticFilesServerConfiguration.ColdStorageDirectory));
             using var dbContext = await _dbContextFactory.CreateDbContextAsync().ConfigureAwait(false);
 
-            _logger.LogInformation("Running File Cleanup Task");
+            _logger.LogDebug("Running File Cleanup Task");
 
             try
             {
@@ -170,19 +170,19 @@ public class MainFileCleanupService : IHostedService
                 var linkedToken = linkedTokenCts.Token;
 
                 DirectoryInfo dirHotStorage = new(hotStorageDir);
-                _logger.LogInformation("File Cleanup Task gathering hot storage files");
+                _logger.LogDebug("File Cleanup Task gathering hot storage files");
                 var allFilesInHotStorage = dirHotStorage.GetFiles("*", SearchOption.AllDirectories).ToList();
 
                 var unusedRetention = _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.UnusedFileRetentionPeriodInDays), 14);
                 var forcedDeletionAfterHours = _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.ForcedDeletionOfFilesAfterHours), -1);
                 var sizeLimit = _configuration.GetValueOrDefault<double>(nameof(StaticFilesServerConfiguration.CacheSizeHardLimitInGiB), -1);
 
-                _logger.LogInformation("File Cleanup Task cleaning up outdated hot storage files");
+                _logger.LogDebug("File Cleanup Task cleaning up outdated hot storage files");
                 var remainingHotFiles = await CleanUpOutdatedFiles(hotStorageDir, allFilesInHotStorage, unusedRetention, forcedDeletionAfterHours,
                     deleteFromDb: !useColdStorage, retainDbEntries: retainDbEntries, dbContext: dbContext,
                     ct: linkedToken).ConfigureAwait(false);
 
-                _logger.LogInformation("File Cleanup Task cleaning up hot storage file beyond size limit");
+                _logger.LogDebug("File Cleanup Task cleaning up hot storage file beyond size limit");
                 var finalRemainingHotFiles = CleanUpFilesBeyondSizeLimit(remainingHotFiles, sizeLimit,
                     deleteFromDb: !useColdStorage && !retainDbEntries, dbContext: dbContext,
                     ct: linkedToken);
@@ -190,18 +190,18 @@ public class MainFileCleanupService : IHostedService
                 if (useColdStorage)
                 {
                     DirectoryInfo dirColdStorage = new(coldStorageDir);
-                    _logger.LogInformation("File Cleanup Task gathering cold storage files");
+                    _logger.LogDebug("File Cleanup Task gathering cold storage files");
                     var allFilesInColdStorageDir = dirColdStorage.GetFiles("*", SearchOption.AllDirectories).ToList();
 
                     var coldStorageRetention = _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.ColdStorageUnusedFileRetentionPeriodInDays), 60);
                     var coldStorageSize = _configuration.GetValueOrDefault<double>(nameof(StaticFilesServerConfiguration.ColdStorageSizeHardLimitInGiB), -1);
 
                     // clean up cold storage
-                    _logger.LogInformation("File Cleanup Task cleaning up outdated cold storage files");
+                    _logger.LogDebug("File Cleanup Task cleaning up outdated cold storage files");
                     var remainingColdFiles = await CleanUpOutdatedFiles(coldStorageDir, allFilesInColdStorageDir, coldStorageRetention, forcedDeletionAfterHours: -1,
                         deleteFromDb: true, retainDbEntries: retainDbEntries, dbContext: dbContext,
                         ct: linkedToken).ConfigureAwait(false);
-                    _logger.LogInformation("File Cleanup Task cleaning up cold storage file beyond size limit");
+                    _logger.LogDebug("File Cleanup Task cleaning up cold storage file beyond size limit");
                     var finalRemainingColdFiles = CleanUpFilesBeyondSizeLimit(remainingColdFiles, coldStorageSize,
                         deleteFromDb: !retainDbEntries, dbContext: dbContext,
                         ct: linkedToken);
@@ -238,7 +238,7 @@ public class MainFileCleanupService : IHostedService
             TimeOnly futureTime = new(now.Hour, now.Minute - now.Minute % cleanupCheckMinutes, 0);
             var span = futureTime.AddMinutes(cleanupCheckMinutes) - currentTime;
 
-            _logger.LogInformation("File Cleanup Complete, next run at {date}", now.Add(span));
+            _logger.LogDebug("File Cleanup Complete, next run at {date}", now.Add(span));
             await Task.Delay(span, ct).ConfigureAwait(false);
         }
     }
@@ -253,17 +253,17 @@ public class MainFileCleanupService : IHostedService
             var file = FilePathUtil.GetFileInfoForHash(dir, fileCache.Hash);
             if (file == null)
             {
-                _logger.LogInformation("File does not exist anymore: {fileName}", fileCache.Hash);
+                _logger.LogDebug("File does not exist anymore: {fileName}", fileCache.Hash);
                 deleteCurrentFile = true;
             }
             else if (file != null && file.LastAccessTime < lastAccessCutoffTime)
             {
-                _logger.LogInformation("File outdated: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
+                _logger.LogDebug("File outdated: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
                 deleteCurrentFile = true;
             }
             else if (file != null && forcedDeletionAfterHours > 0 && file.LastWriteTime < forcedDeletionCutoffTime)
             {
-                _logger.LogInformation("File forcefully deleted: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
+                _logger.LogDebug("File forcefully deleted: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
                 deleteCurrentFile = true;
             }
 
@@ -273,7 +273,7 @@ public class MainFileCleanupService : IHostedService
                 try
                 {
                     var length = LZ4Wrapper.Unwrap(File.ReadAllBytes(file.FullName)).LongLength;
-                    _logger.LogInformation("Setting Raw File Size of " + fileCache.Hash + " to " + length);
+                    _logger.LogDebug("Setting Raw File Size of " + fileCache.Hash + " to " + length);
                     fileCache.RawSize = length;
                     if (fileCounter % 1000 == 0)
                         await dbContext.SaveChangesAsync().ConfigureAwait(false);
@@ -299,7 +299,7 @@ public class MainFileCleanupService : IHostedService
             // only used if file in db has no size for whatever reason
             if (!deleteCurrentFile && file != null && fileCache.Size == 0)
             {
-                _logger.LogInformation("Setting File Size of " + fileCache.Hash + " to " + file.Length);
+                _logger.LogDebug("Setting File Size of " + fileCache.Hash + " to " + file.Length);
                 fileCache.Size = file.Length;
                 // commit every 1000 files to db
                 if (fileCounter % 1000 == 0)
@@ -324,12 +324,12 @@ public class MainFileCleanupService : IHostedService
             bool deleteCurrentFile = false;
             if (file != null && file.LastAccessTime < lastAccessCutoffTime)
             {
-                _logger.LogInformation("File outdated: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
+                _logger.LogDebug("File outdated: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
                 deleteCurrentFile = true;
             }
             else if (file != null && forcedDeletionAfterHours > 0 && file.LastWriteTime < forcedDeletionCutoffTime)
             {
-                _logger.LogInformation("File forcefully deleted: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
+                _logger.LogDebug("File forcefully deleted: {fileName}, {fileSize}MiB", file.Name, ByteSize.FromBytes(file.Length).MebiBytes);
                 deleteCurrentFile = true;
             }
 

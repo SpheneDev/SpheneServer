@@ -185,16 +185,8 @@ public class ServerFilesController : ControllerBase
 
             userSentHashes.Add(normalizedHash);
         }
-        _logger.LogInformation("{user}|FilesSend: requested upload for {hashCount} hashes to {uidCount} recipients", SpheneUser, userSentHashes.Count, filesSendDto.UIDs?.Count ?? 0);
-        
-        if (filesSendDto.ModInfo != null)
-        {
-             _logger.LogInformation("FilesSend: Received {count} ModInfo entries.", filesSendDto.ModInfo.Count);
-        }
-        else
-        {
-             _logger.LogInformation("FilesSend: No ModInfo received (null).");
-        }
+        _logger.LogDebug("{user}|FilesSend: requested upload for {hashCount} hashes to {uidCount} recipients, modInfoEntries={modInfoCount}",
+            SpheneUser, userSentHashes.Count, filesSendDto.UIDs?.Count ?? 0, filesSendDto.ModInfo?.Count ?? 0);
 
         var notCoveredFiles = new Dictionary<string, UploadFileDto>(StringComparer.Ordinal);
         var forbiddenFiles = await dbContext.ForbiddenUploadEntries.AsNoTracking().Where(f => userSentHashes.Contains(f.Hash)).ToDictionaryAsync(f => f.Hash, f => f).ConfigureAwait(false);
@@ -213,8 +205,9 @@ public class ServerFilesController : ControllerBase
             {
                 fileInfo = FilePathUtil.GetFileInfoForHash(_basePath, existingFile.Key);
             }
-            catch
+            catch (Exception ex)
             {
+                _logger.LogDebug(ex, "{user}|FilesSend: could not stat file {hash}, treating as unavailable", SpheneUser, existingFile.Key);
                 unavailableHashes.Add(existingFile.Key);
                 continue;
             }
@@ -274,7 +267,6 @@ public class ServerFilesController : ControllerBase
                 var existingMod = await dbContext.ModFiles.FindAsync(modHash);
                 if (existingMod == null)
                 {
-                    _logger.LogInformation("Adding new ModFile to DB: {hash}", modHash);
                     await dbContext.ModFiles.AddAsync(new ModFile
                     {
                         Hash = modHash,
@@ -293,14 +285,12 @@ public class ServerFilesController : ControllerBase
                     {
                         existingMod.FolderHash = folderHash;
                     }
-
-                    _logger.LogInformation("ModFile already exists for {hash}", modHash);
                 }
             }
-            try 
+            try
             {
                 var changes = await dbContext.SaveChangesAsync().ConfigureAwait(false);
-                _logger.LogInformation("Saved {changes} changes to ModFiles table.", changes);
+                _logger.LogDebug("Saved {changes} ModFiles table changes", changes);
             }
             catch (Exception ex)
             {
@@ -383,8 +373,9 @@ public class ServerFilesController : ControllerBase
                                 usableHashByFolderHash[candidate.FolderHash] = candidate.Hash;
                             }
                         }
-                        catch
+                        catch (Exception ex)
                         {
+                            _logger.LogDebug(ex, "{user}|FilesSend: could not stat dedupe candidate {hash}", SpheneUser, candidate.Hash);
                         }
                     }
 
@@ -626,7 +617,7 @@ public class ServerFilesController : ControllerBase
                     {
                         try
                         {
-                                    _logger.LogInformation("{user}|FilesSend: notifying {uidCount} recipients for {hashCount} hashes", SpheneUser, recipientUids.Count, notificationPairs.Count);
+                            _logger.LogDebug("{user}|FilesSend: notifying {uidCount} recipients for {hashCount} hashes", SpheneUser, recipientUids.Count, notificationPairs.Count);
                             await dbContext.PendingFileTransfers.AddRangeAsync(pendingTransfers, HttpContext.RequestAborted).ConfigureAwait(false);
                             await dbContext.SaveChangesAsync(HttpContext.RequestAborted).ConfigureAwait(false);
                         }
@@ -930,7 +921,7 @@ public class ServerFilesController : ControllerBase
     {
         using var dbContext = await _SpheneDbContext.CreateDbContextAsync();
 
-        _logger.LogInformation("{user}|{file}: Uploading", SpheneUser, hash);
+        _logger.LogDebug("{user}|{file}: Uploading", SpheneUser, hash);
 
         hash = hash.ToUpperInvariant();
         var existingFile = await dbContext.Files.SingleOrDefaultAsync(f => f.Hash == hash);
@@ -997,7 +988,7 @@ public class ServerFilesController : ControllerBase
     {
         using var dbContext = await _SpheneDbContext.CreateDbContextAsync();
 
-        _logger.LogInformation("{user}|{file}: Uploading munged", SpheneUser, hash);
+        _logger.LogDebug("{user}|{file}: Uploading munged", SpheneUser, hash);
         hash = hash.ToUpperInvariant();
         var existingFile = await dbContext.Files.SingleOrDefaultAsync(f => f.Hash == hash);
         if (existingFile != null && existingFile.Uploaded && existingFile.Size > 0)
@@ -1100,7 +1091,7 @@ public class ServerFilesController : ControllerBase
         if (!existedBefore)
         {
             _r2Storage.EnqueueUploadIfEnabled(hash, path);
-            _logger.LogInformation("{user}|{file}: R2 upload enqueued", SpheneUser, hash);
+            _logger.LogDebug("{user}|{file}: R2 upload enqueued", SpheneUser, hash);
         }
 
         bool isColdStorage = _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.UseColdStorage), false);

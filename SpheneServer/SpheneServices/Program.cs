@@ -15,9 +15,9 @@ public class Program
             var optionsServer = host.Services.GetService<IConfigurationService<ServerConfiguration>>();
             var logger = host.Services.GetService<ILogger<Program>>();
             logger.LogInformation("Loaded Sphene Services Configuration (IsMain: {isMain})", options.IsMain);
-            logger.LogInformation(options.ToString());
+            logger.LogDebug("{config}", options.ToString());
             logger.LogInformation("Loaded Sphene Server Configuration (IsMain: {isMain})", optionsServer.IsMain);
-            logger.LogInformation(optionsServer.ToString());
+            logger.LogDebug("{config}", optionsServer.ToString());
         }
 
         host.Run();

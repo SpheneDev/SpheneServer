@@ -34,9 +34,9 @@ public class ClientPairPermissionsCleanupService(ILogger<ClientPairPermissionsCl
         int lastUserNo = 0;
 
         using var db = await _dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
-        _logger.LogInformation("Building All Pairs");
+        _logger.LogDebug("Building All Pairs");
 
-        _logger.LogInformation("Collecting Users");
+        _logger.LogDebug("Collecting Users");
         var users = (await db.Users.Select(k => k.UID).AsNoTracking().ToListAsync(ct).ConfigureAwait(false)).Order(StringComparer.Ordinal).ToList();
 
         Stopwatch st = Stopwatch.StartNew();
@@ -71,7 +71,7 @@ public class ClientPairPermissionsCleanupService(ILogger<ClientPairPermissionsCl
                         completionDebugPrint[completionInt] = true;
                         var elapsed = st.Elapsed;
                         var estimatedTimeLeft = (elapsed / completionPcnt) - elapsed;
-                        _logger.LogInformation("Progress: {no}/{total} ({pct:P2}), removed so far: {removed}, planned next chunk: {planned}, estimated time left: {time}",
+                        _logger.LogDebug("Progress: {no}/{total} ({pct:P2}), removed so far: {removed}, planned next chunk: {planned}, estimated time left: {time}",
                             userNoInc, users.Count, completionPcnt, removedEntries, processedAdd, estimatedTimeLeft);
                         if (userNoInc / (double)users.Count - lastUserNo / (double)users.Count > 0.05)
                         {
@@ -95,11 +95,11 @@ public class ClientPairPermissionsCleanupService(ILogger<ClientPairPermissionsCl
             {
                 parallelProcessed = 0;
 
-                _logger.LogInformation("Removing {newDeleted} entities and writing to database", removedEntries - priorRemovedEntries);
+                _logger.LogDebug("Removing {newDeleted} entities and writing to database", removedEntries - priorRemovedEntries);
                 db.Permissions.RemoveRange(toRemovePermsParallel.Values.SelectMany(v => v).ToList());
                 await db.SaveChangesAsync(ct).ConfigureAwait(false);
 
-                _logger.LogInformation("Removed {newDeleted} entities, settling...", removedEntries - priorRemovedEntries);
+                _logger.LogDebug("Removed {newDeleted} entities, settling...", removedEntries - priorRemovedEntries);
                 priorRemovedEntries = removedEntries;
                 lastUserNo = userNo;
             }
@@ -128,7 +128,7 @@ public class ClientPairPermissionsCleanupService(ILogger<ClientPairPermissionsCl
         if (permsToRemoveCount == 0)
             return [];
 
-        _logger.LogInformation("[{current}/{totalCount}] User {user}: Planning to remove {removed} permissions", userNr, totalUsers, uid, permsToRemoveCount);
+        _logger.LogDebug("[{current}/{totalCount}] User {user}: Planning to remove {removed} permissions", userNr, totalUsers, uid, permsToRemoveCount);
 
         return await perms.ToListAsync().ConfigureAwait(false);
     }
@@ -166,7 +166,7 @@ public class ClientPairPermissionsCleanupService(ILogger<ClientPairPermissionsCl
         {
             try
             {
-                _logger.LogInformation("Starting Permissions Cleanup");
+                _logger.LogDebug("Starting Permissions Cleanup");
                 await AllUsersPermissionsCleanup(ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -216,7 +216,7 @@ public class ClientPairPermissionsCleanupService(ILogger<ClientPairPermissionsCl
         if (now > nextRun) nextRun = nextRun.AddDays(1);
 
         var nextRunSpan = nextRun - now;
-        _logger.LogInformation("Permissions Cleanup next run in {span}", nextRunSpan);
+        _logger.LogDebug("Permissions Cleanup next run in {span}", nextRunSpan);
 
         await Task.Delay(nextRunSpan, token).ConfigureAwait(false);
     }

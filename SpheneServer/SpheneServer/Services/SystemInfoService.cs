@@ -4,6 +4,7 @@ using SpheneServer.Hubs;
 using SpheneShared.Data;
 using SpheneShared.Metrics;
 using SpheneShared.Services;
+using SpheneShared.Utils;
 using SpheneShared.Utils.Configuration;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -51,7 +52,13 @@ public sealed class SystemInfoService : BackgroundService
                 _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeAvailableWorkerThreads, workerThreads);
                 _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeAvailableIOWorkerThreads, ioThreads);
 
-                var onlineUsers = (_redis.SearchKeysAsync("UID:*").GetAwaiter().GetResult()).Count();
+                // Prune expired presence entries, then O(1)-ish count instead of a
+                // full "UID:*" keyspace scan every tick.
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var db = _redis.Database;
+                await db.SortedSetRemoveRangeByScoreAsync(OnlinePresence.OnlineUidsKey,
+                    double.NegativeInfinity, now).ConfigureAwait(false);
+                var onlineUsers = (int)await db.SortedSetLengthAsync(OnlinePresence.OnlineUidsKey).ConfigureAwait(false);
                 SystemInfoDto = new SystemInfoDto()
                 {
                     OnlineUsers = onlineUsers,
@@ -59,21 +66,23 @@ public sealed class SystemInfoService : BackgroundService
 
                 if (_config.IsMain)
                 {
-                    _logger.LogInformation("Sending System Info, Online Users: {onlineUsers}", onlineUsers);
-
                     await _hubContext.Clients.All.Client_UpdateSystemInfo(SystemInfoDto).ConfigureAwait(false);
 
-                    using var db = await _dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
+                    using var context = await _dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
 
                     _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeAuthorizedConnections, onlineUsers);
-                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugePairs, db.ClientPairs.AsNoTracking().Count());
-                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugePairsPaused, db.Permissions.AsNoTracking().Where(p => p.IsPaused).Count());
-                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeGroups, db.Groups.AsNoTracking().Count());
-                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeGroupPairs, db.GroupPairs.AsNoTracking().Count());
-                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeUsersRegistered, db.Users.AsNoTracking().Count());
+                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugePairs, await context.ClientPairs.AsNoTracking().CountAsync(ct).ConfigureAwait(false));
+                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugePairsPaused, await context.Permissions.AsNoTracking().CountAsync(p => p.IsPaused, ct).ConfigureAwait(false));
+                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeGroups, await context.Groups.AsNoTracking().CountAsync(ct).ConfigureAwait(false));
+                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeGroupPairs, await context.GroupPairs.AsNoTracking().CountAsync(ct).ConfigureAwait(false));
+                    _SpheneMetrics.SetGaugeTo(MetricsAPI.GaugeUsersRegistered, await context.Users.AsNoTracking().CountAsync(ct).ConfigureAwait(false));
                 }
 
                 await Task.Delay(TimeSpan.FromSeconds(timeOut), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception ex)
             {

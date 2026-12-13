@@ -301,9 +301,9 @@ public partial class SpheneWizardModule
                 else
                 {
                     services.DiscordVerifiedUsers[userid] = false;
-                    _logger.LogInformation("Could not verify {userid} from lodestone {lodestone}, did not find authString: {authString}, status code was: {code}",
-                        userid, services.DiscordLodestoneMapping[userid], authString, response.StatusCode);
-                    await _botServices.LogToChannel($"<@{userid}> REGISTER VERIFY: Failed: No Authstring ({authString}). (<{url}>)").ConfigureAwait(false);
+                    _logger.LogInformation("Could not verify {userid} from lodestone {lodestone}, authString not found on profile, status code was: {code}",
+                        userid, services.DiscordLodestoneMapping[userid], response.StatusCode);
+                    await _botServices.LogToChannel($"<@{userid}> REGISTER VERIFY: Failed: Authstring not found on profile. (<{url}>)").ConfigureAwait(false);
                 }
             }
             else
@@ -360,7 +360,7 @@ public partial class SpheneWizardModule
 
         await db.SaveChangesAsync().ConfigureAwait(false);
 
-        _botServices.Logger.LogInformation("User registered: {userUID}:{hashedKey}", user.UID, databaseHashedKey);
+        _botServices.Logger.LogInformation("User registered: {userUID}", user.UID);
 
         await _botServices.LogToChannel($"{Context.User.Mention} REGISTER COMPLETE: => {user.UID}").ConfigureAwait(false);
 
