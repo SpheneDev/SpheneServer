@@ -10,7 +10,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-sphene}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secretdevpassword}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ../data/postgresql/:/var/lib/postgresql/data
       - postgres_socket:/var/run/postgresql:rw
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sphene"]
@@ -36,9 +36,51 @@ services:
       - 6000:6000/tcp
       - 6050:6050/tcp
     environment:
-      Sphene__CdnFullUrl: "${DEV_SPHENE_CDNURL}"
-      Sphene__XIVAPIKey: "${DEV_SPHENE_XIVAPIKEY}"
-      Sphene__RedisConnectionString: "redis:6379,password=secretredispassword,abortConnect=false"
+      # Core
+      Sphene__Jwt: "${JWT_SECRET:-teststringteststringteststringteststringteststringteststringteststringteststringteststringteststring}"
+      Sphene__ShardName: "${SHARD_NAME:-Main}"
+      Sphene__MetricsPort: "${METRICS_PORT:-6050}"
+      Sphene__DbContextPoolSize: "${DB_CONTEXT_POOL_SIZE_SERVER:-512}"
+      Sphene__RedisConnectionString: "${REDIS_HOST:-redis}:${REDIS_PORT:-6379},password=${REDIS_PASSWORD:-secretredispassword},abortConnect=false"
+      Sphene__RedisPool: "${REDIS_POOL:-5}"
+      Sphene__MainServerAddress: "${MAIN_SERVER_ADDRESS:-}"
+      # Client distribution
+      Sphene__CdnFullUrl: "${CDN_FULL_URL}"
+      Sphene__FileServerFallbackAddress: "${FILE_SERVER_FALLBACK_ADDRESS:-}"
+      Sphene__ExpectedClientVersion: "${EXPECTED_CLIENT_VERSION:-0.0.00}"
+      Sphene__MinimumClientVersion: "${MINIMUM_CLIENT_VERSION:-0.0.00}"
+      Sphene__CommunityMediaBackfillEnabled: "${COMMUNITY_MEDIA_BACKFILL_ENABLED:-false}"
+      # User and group limits
+      Sphene__MaxExistingGroupsByUser: "${MAX_EXISTING_GROUPS_BY_USER:-6}"
+      Sphene__MaxJoinedGroupsByUser: "${MAX_JOINED_GROUPS_BY_USER:-10}"
+      Sphene__MaxGroupUserCount: "${MAX_GROUP_USER_COUNT:-100}"
+      Sphene__MaxCharaDataByUser: "${MAX_CHARA_DATA_BY_USER:-10}"
+      Sphene__MaxCharaDataByUserVanity: "${MAX_CHARA_DATA_BY_USER_VANITY:-50}"
+      # Account cleanup
+      Sphene__PurgeUnusedAccounts: "${PURGE_UNUSED_ACCOUNTS:-false}"
+      Sphene__PurgeUnusedAccountsPeriodInDays: "${PURGE_UNUSED_ACCOUNTS_PERIOD_IN_DAYS:-14}"
+      # Supporter features
+      Sphene__EnableSupporterFeatures: "${ENABLE_SUPPORTER_FEATURES:-false}"
+      Sphene__SupporterIconDirectory: "${SUPPORTER_ICON_DIRECTORY:-supporter-icons}"
+      # Private chat E2EE
+      Sphene__RequireE2EEChat: "${REQUIRE_E2EE_CHAT:-false}"
+      Sphene__ChatE2EEMaxDevicesPerUser: "${CHAT_E2EE_MAX_DEVICES_PER_USER:-8}"
+      # Support reports
+      Sphene__SupportReportsEnabled: "${SUPPORT_REPORTS_ENABLED:-true}"
+      Sphene__SupportReportMaxCompressedBytes: "${SUPPORT_REPORT_MAX_COMPRESSED_BYTES:-1048576}"
+      Sphene__SupportReportMaxUncompressedBytes: "${SUPPORT_REPORT_MAX_UNCOMPRESSED_BYTES:-3145728}"
+      Sphene__SupportReportMaxPerUserPerDay: "${SUPPORT_REPORT_MAX_PER_USER_PER_DAY:-3}"
+      Sphene__SupportReportRetentionDays: "${SUPPORT_REPORT_RETENTION_DAYS:-30}"
+      # Private chat GIF search (KLIPY)
+      Sphene__GifApiKey: "${GIF_API_KEY:-}"
+      Sphene__GifServiceEnabled: "${GIF_SERVICE_ENABLED:-false}"
+      Sphene__GifPublicEnabled: "${GIF_PUBLIC_ENABLED:-false}"
+      Sphene__GifTestKeyRequestLimitPerHour: "${GIF_TEST_KEY_REQUEST_LIMIT_PER_HOUR:-100}"
+      # Performance and maintenance
+      Sphene__RunPermissionCleanupOnStartup: "${RUN_PERMISSION_CLEANUP_ON_STARTUP:-true}"
+      Sphene__HubExecutionConcurrencyFilter: "${HUB_EXECUTION_CONCURRENCY_FILTER:-50}"
+      Sphene__XIVAPIKey: "${XIV_API_KEY}"
+      ConnectionStrings__DefaultConnection: "Host=/var/run/postgresql;Port=${POSTGRES_PORT:-5432};Database=${POSTGRES_DB:-sphene};Username=${POSTGRES_USER:-sphene};Password=${POSTGRES_PASSWORD:-secretdevpassword};Keepalive=15;Minimum Pool Size=10;Maximum Pool Size=50;No Reset On Close=true;Max Auto Prepare=50;Enlist=false"
       POSTGRES_HOST: "${POSTGRES_HOST:-localhost}"
       POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_DB: "${POSTGRES_DB:-sphene}"
@@ -68,6 +110,25 @@ services:
       - 8080:80/tcp
       - 6150:6150/tcp
     environment:
+      # Core - JWT_SECRET must match sphene-server
+      Sphene__Jwt: "${JWT_SECRET:-teststringteststringteststringteststringteststringteststringteststringteststringteststringteststring}"
+      Sphene__MetricsPort: "${AUTH_METRICS_PORT:-6150}"
+      Sphene__DbContextPoolSize: "${DB_CONTEXT_POOL_SIZE_AUTH:-512}"
+      Sphene__RedisConnectionString: "${REDIS_HOST:-redis}:${REDIS_PORT:-6379},password=${REDIS_PASSWORD:-secretredispassword},abortConnect=false"
+      Sphene__RedisPool: "${REDIS_POOL:-50}"
+      # Failed-auth temp ban (WhitelistedIps stays in appsettings.json: an empty
+      # entry whitelists every IP, so it must not be exposed as a plain variable)
+      Sphene__FailedAuthForTempBan: "${FAILED_AUTH_FOR_TEMP_BAN:-5}"
+      Sphene__TempBanDurationInMinutes: "${TEMP_BAN_DURATION_IN_MINUTES:-5}"
+      # GeoIP
+      Sphene__UseGeoIP: "${USE_GEO_IP:-false}"
+      Sphene__GeoIPDbCityFile: "${GEO_IP_DB_CITY_FILE:-}"
+      # OAuth / registration
+      Sphene__PublicOAuthBaseUri: "${PUBLIC_OAUTH_BASE_URI:-}"
+      Sphene__DiscordOAuthClientId: "${DISCORD_OAUTH_CLIENT_ID:-}"
+      Sphene__DiscordOAuthClientSecret: "${DISCORD_OAUTH_CLIENT_SECRET:-}"
+      Sphene__AutoCreateCharaHashOnSecretKeyLogin: "${AUTO_CREATE_CHARA_HASH_ON_SECRET_KEY_LOGIN:-false}"
+      ConnectionStrings__DefaultConnection: "Host=/var/run/postgresql;Port=${POSTGRES_PORT:-5432};Database=${POSTGRES_DB:-sphene};Username=${POSTGRES_USER:-sphene};Password=${POSTGRES_PASSWORD:-secretdevpassword};Keepalive=15;Minimum Pool Size=10;Maximum Pool Size=50;No Reset On Close=true;Max Auto Prepare=50;Enlist=false"
       POSTGRES_HOST: "${POSTGRES_HOST:-localhost}"
       POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_DB: "${POSTGRES_DB:-sphene}"
@@ -90,11 +151,33 @@ services:
     image: sphene-services:latest
     restart: on-failure
     environment:
-      Sphene__DiscordBotToken: "${DEV_SPHENE_DISCORDTOKEN}"
-      Sphene__DiscordChannelForMessages: "${DEV_SPHENE_DISCORDCHANNEL}"
-      Sphene__DiscordChannelForReports: "${DEV_SPHENE_DISCORDCHANNEL}"
-      Sphene__DiscordChannelForCommands: "${DEV_SPHENE_DISCORDCHANNEL}"
-      Sphene__DiscordRoleRegistered: "${DEV_SPHENE_DISCORDROLE}"
+      # Core - JWT_SECRET must match sphene-server
+      Sphene__Jwt: "${JWT_SECRET:-teststringteststringteststringteststringteststringteststringteststringteststringteststringteststring}"
+      Sphene__MetricsPort: "${SERVICES_METRICS_PORT:-6150}"
+      Sphene__DbContextPoolSize: "${DB_CONTEXT_POOL_SIZE_SERVICES:-512}"
+      Sphene__RedisConnectionString: "${REDIS_HOST:-redis}:${REDIS_PORT:-6379},password=${REDIS_PASSWORD:-secretredispassword},abortConnect=false"
+      Sphene__RedisPool: "${REDIS_POOL:-50}"
+      Sphene__MainServerAddress: "${MAIN_SERVER_ADDRESS:-http://sphene-server:6000/}"
+      # Discord bot (role bindings + VanityRoles stay in appsettings.json -
+      # they are per-guild data, not deployment settings)
+      Sphene__DiscordBotToken: "${DISCORD_BOT_TOKEN:-}"
+      Sphene__DiscordChannelForMessages: "${DISCORD_CHANNEL_FOR_MESSAGES:-}"
+      Sphene__DiscordChannelForCommands: "${DISCORD_CHANNEL_FOR_COMMANDS:-}"
+      Sphene__DiscordChannelForBotLog: "${DISCORD_CHANNEL_FOR_BOT_LOG:-}"
+      Sphene__DiscordChannelForReleaseChangelogs: "${DISCORD_CHANNEL_FOR_RELEASE_CHANGELOGS:-}"
+      Sphene__DiscordChannelForTestBuildChangelogs: "${DISCORD_CHANNEL_FOR_TESTBUILD_CHANGELOGS:-}"
+      Sphene__KickNonRegisteredUsers: "${KICK_NON_REGISTERED_USERS:-false}"
+      Sphene__DiscordChangelogUrl: "${DISCORD_CHANGELOG_URL:-https://raw.githubusercontent.com/SpheneDev/repo/refs/heads/main/changelogs/sphene.json}"
+      Sphene__DiscordPluginMasterUrl: "${DISCORD_PLUGIN_MASTER_URL:-https://raw.githubusercontent.com/SpheneDev/repo/refs/heads/main/plogonmaster.json}"
+      # Ko-fi supporter integration
+      Sphene__KofiWebhookToken: "${KOFI_WEBHOOK_TOKEN:-}"
+      Sphene__KofiDaysPerEuro: "${KOFI_DAYS_PER_EURO:-15}"
+      Sphene__KofiMinAmount: "${KOFI_MIN_AMOUNT:-1}"
+      Sphene__KofiSubscriptionGraceDays: "${KOFI_SUBSCRIPTION_GRACE_DAYS:-3}"
+      Sphene__KofiSupporterReminderDays: "${KOFI_SUPPORTER_REMINDER_DAYS:-5}"
+      Sphene__KofiMaxCreditDays: "${KOFI_MAX_CREDIT_DAYS:-400}"
+      Sphene__KofiPageUrl: "${KOFI_PAGE_URL:-}"
+      ConnectionStrings__DefaultConnection: "Host=/var/run/postgresql;Port=${POSTGRES_PORT:-5432};Database=${POSTGRES_DB:-sphene};Username=${POSTGRES_USER:-sphene};Password=${POSTGRES_PASSWORD:-secretdevpassword};Keepalive=15;Minimum Pool Size=10;Maximum Pool Size=50;No Reset On Close=true;Max Auto Prepare=50;Enlist=false"
       POSTGRES_HOST: "${POSTGRES_HOST:-localhost}"
       POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_DB: "${POSTGRES_DB:-sphene}"
@@ -120,7 +203,54 @@ services:
     restart: on-failure
     #user: "1000:1000"  # Set user and group ID to avoid permission issues
     environment:
-      Sphene__CdnFullUrl: "${DEV_SPHENE_CDNURL}"
+      # Core - JWT_SECRET must match sphene-server
+      Sphene__Jwt: "${JWT_SECRET:-teststringteststringteststringteststringteststringteststringteststringteststringteststringteststring}"
+      Sphene__MetricsPort: "${FILES_METRICS_PORT:-6250}"
+      Sphene__DbContextPoolSize: "${DB_CONTEXT_POOL_SIZE_STATIC_FILES:-512}"
+      Sphene__RedisConnectionString: "${REDIS_HOST:-redis}:${REDIS_PORT:-6379},password=${REDIS_PASSWORD:-secretredispassword},abortConnect=false"
+      Sphene__RedisPool: "${REDIS_POOL:-50}"
+      Sphene__MainServerAddress: "${MAIN_SERVER_ADDRESS:-http://sphene-server:6000/}"
+      # Node role
+      Sphene__IsDistributionNode: "${IS_DISTRIBUTION_NODE:-true}"
+      Sphene__MainFileServerAddress: "${MAIN_FILE_SERVER_ADDRESS:-}"
+      Sphene__DistributionFileServerAddress: "${DISTRIBUTION_FILE_SERVER_ADDRESS:-}"
+      # Cache and retention
+      Sphene__CacheDirectory: "${CACHE_DIRECTORY:-/sphenecache/}"
+      Sphene__ForcedDeletionOfFilesAfterHours: "${FORCED_DELETION_OF_FILES_AFTER_HOURS:--1}"
+      Sphene__CacheSizeHardLimitInGiB: "${CACHE_SIZE_HARD_LIMIT_IN_GIB:--1}"
+      Sphene__UnusedFileRetentionPeriodInDays: "${UNUSED_FILE_RETENTION_PERIOD_IN_DAYS:-14}"
+      Sphene__CleanupCheckInMinutes: "${CLEANUP_CHECK_IN_MINUTES:-15}"
+      # Download queue
+      Sphene__DownloadQueueSize: "${DOWNLOAD_QUEUE_SIZE:-50}"
+      Sphene__DownloadTimeoutSeconds: "${DOWNLOAD_TIMEOUT_SECONDS:-5}"
+      Sphene__DownloadQueueReleaseSeconds: "${DOWNLOAD_QUEUE_RELEASE_SECONDS:-15}"
+      Sphene__DownloadQueueClearLimit: "${DOWNLOAD_QUEUE_CLEAR_LIMIT:-15000}"
+      # Cold storage
+      Sphene__UseColdStorage: "${USE_COLD_STORAGE:-false}"
+      Sphene__ColdStorageDirectory: "${COLD_STORAGE_DIRECTORY:-}"
+      Sphene__ColdStorageSizeHardLimitInGiB: "${COLD_STORAGE_SIZE_HARD_LIMIT_IN_GIB:--1}"
+      Sphene__ColdStorageUnusedFileRetentionPeriodInDays: "${COLD_STORAGE_UNUSED_FILE_RETENTION_PERIOD_IN_DAYS:-30}"
+      # Client distribution
+      Sphene__CdnFullUrl: "${CDN_FULL_URL}"
+      Sphene__FileServerFallbackAddress: "${FILE_SERVER_FALLBACK_ADDRESS:-}"
+      Sphene__SpeedTestHoursRateLimit: "${SPEED_TEST_HOURS_RATE_LIMIT:-0.5}"
+      # R2 object storage
+      Sphene__EnableR2Storage: "${ENABLE_R2_STORAGE:-false}"
+      Sphene__R2Endpoint: "${R2_ENDPOINT:-}"
+      Sphene__R2BucketName: "${R2_BUCKET_NAME:-sphenefiles-eu}"
+      Sphene__R2AccessKeyId: "${R2_ACCESS_KEY_ID:-}"
+      Sphene__R2SecretAccessKey: "${R2_SECRET_ACCESS_KEY:-}"
+      Sphene__R2PublicBaseUrl: "${R2_PUBLIC_BASE_URL:-}"
+      Sphene__R2KeyPrefix: "${R2_KEY_PREFIX:-files}"
+      Sphene__R2RetainDatabaseEntries: "${R2_RETAIN_DATABASE_ENTRIES:-true}"
+      Sphene__EnableR2ServerRehydrate: "${ENABLE_R2_SERVER_REHYDRATE:-true}"
+      Sphene__EnableR2BackfillOnStartup: "${ENABLE_R2_BACKFILL_ON_STARTUP:-false}"
+      Sphene__R2BackfillMaxFilesPerStartup: "${R2_BACKFILL_MAX_FILES_PER_STARTUP:-0}"
+      Sphene__R2BackfillParallelism: "${R2_BACKFILL_PARALLELISM:-4}"
+      Sphene__R2CleanupEnabled: "${R2_CLEANUP_ENABLED:-false}"
+      Sphene__R2ObjectRetentionDays: "${R2_OBJECT_RETENTION_DAYS:-90}"
+      Sphene__R2CleanupIntervalHours: "${R2_CLEANUP_INTERVAL_HOURS:-24}"
+      ConnectionStrings__DefaultConnection: "Host=/var/run/postgresql;Port=${POSTGRES_PORT:-5432};Database=${POSTGRES_DB:-sphene};Username=${POSTGRES_USER:-sphene};Password=${POSTGRES_PASSWORD:-secretdevpassword};Keepalive=15;Minimum Pool Size=10;Maximum Pool Size=50;No Reset On Close=true;Max Auto Prepare=50;Enlist=false"
       POSTGRES_HOST: "${POSTGRES_HOST:-localhost}"
       POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
       POSTGRES_DB: "${POSTGRES_DB:-sphene}"
@@ -141,8 +271,6 @@ services:
         condition: service_healthy
 
 volumes:
-  postgres_data:
-    driver: local
   postgres_socket:
   cache:
     driver: local

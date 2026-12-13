@@ -91,7 +91,7 @@ public sealed class R2StorageService
                 DisablePayloadSigning = true
             }, ct).ConfigureAwait(false);
 
-            _logger.LogDebug("R2 upload completed: {hash} => {bucket}/{key}", hash, bucket, key);
+            _logger.LogInformation("R2 upload completed: {hash} => {bucket}/{key}", hash, bucket, key);
             return true;
         }
         finally
@@ -132,7 +132,7 @@ public sealed class R2StorageService
                 await getResponse.ResponseStream.CopyToAsync(output, ct).ConfigureAwait(false);
             }
             File.Move(tempFileName, destinationFilePath, true);
-            _logger.LogDebug("R2 download completed: {hash} => {path}", hash, destinationFilePath);
+            _logger.LogInformation("R2 download completed: {hash} => {path}", hash, destinationFilePath);
             return true;
         }
         catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
