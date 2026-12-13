@@ -13,16 +13,16 @@ public static class Extensions
     /// <summary>Window of the one-time supporter trial.</summary>
     public static readonly TimeSpan SupporterTrialDuration = TimeSpan.FromHours(24);
 
-    /// <summary>Effective supporter flag - paid status or an active
-    /// (not yet expired) trial · used everywhere another user's perk
+    /// <summary>Effective supporter flag - paid status, live Ko-fi credit or an
+    /// active (not yet expired) trial · used everywhere another user's perk
     /// visibility is decided, never for the paid-only checks.</summary>
     public static bool IsSupporterEffective(User user)
-        => IsSupporterEffective(user.IsSupporter, user.SupporterTrialStartUtc);
+        => IsSupporterEffective(user.IsSupporter, user.SupporterTrialStartUtc, user.SupporterUntilUtc);
 
     /// <summary>Primitive overload for projected/anonymous rows.</summary>
-    public static bool IsSupporterEffective(bool isSupporter, DateTime? trialStartUtc)
-        => isSupporter || (trialStartUtc.HasValue
-            && DateTime.UtcNow - trialStartUtc.Value < SupporterTrialDuration);
+    public static bool IsSupporterEffective(bool isSupporter, DateTime? trialStartUtc, DateTime? supporterUntilUtc = null)
+        => isSupporter || supporterUntilUtc > DateTime.UtcNow
+            || (trialStartUtc.HasValue && DateTime.UtcNow - trialStartUtc.Value < SupporterTrialDuration);
 
     /// <summary>Profile-theme keys gated behind supporter status - list-row
     /// effects beyond the always-on baseline plus the card fx set. The

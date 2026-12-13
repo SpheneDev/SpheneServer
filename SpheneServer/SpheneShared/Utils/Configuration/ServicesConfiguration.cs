@@ -18,6 +18,30 @@ public class ServicesConfiguration : SpheneConfigurationBase
     public ulong? DiscordRoleSupporter { get; set; } = null!;
     public bool KickNonRegisteredUsers { get; set; } = false;
     public string KofiWebhookToken { get; set; } = string.Empty;
+
+    /// <summary>Supporter days granted per currency unit donated (treated 1:1 as
+    /// EUR-equivalent). 15 => 2 € grants 30 days, 4 € grants 60.</summary>
+    public double KofiDaysPerEuro { get; set; } = 15d;
+
+    /// <summary>Minimum donation amount that grants supporter credit - smaller
+    /// payments are logged and thanked but do not extend <c>SupporterUntilUtc</c>.</summary>
+    public double KofiMinAmount { get; set; } = 1d;
+
+    /// <summary>Extra days added on top of subscription payments so jittering
+    /// billing cycles do not drop the supporter flag between renewals.</summary>
+    public int KofiSubscriptionGraceDays { get; set; } = 3;
+
+    /// <summary>Days before credit expiry at which the supporter-expiry reminder
+    /// DM is sent (once per credit window).</summary>
+    public int KofiSupporterReminderDays { get; set; } = 5;
+
+    /// <summary>Upper bound for accumulated credit - very large donations cannot
+    /// push <c>SupporterUntilUtc</c> past now + this many days.</summary>
+    public int KofiMaxCreditDays { get; set; } = 400;
+
+    /// <summary>Public Ko-fi page URL included in supporter reminder/thank-you
+    /// DMs so users know where to top up.</summary>
+    public string KofiPageUrl { get; set; } = string.Empty;
     public string DiscordChangelogUrl { get; set; } = DefaultDiscordChangelogUrl;
     public string DiscordPluginMasterUrl { get; set; } = DefaultDiscordPluginMasterUrl;
     public new Uri MainServerAddress { get; set; } = null;
@@ -37,6 +61,12 @@ public class ServicesConfiguration : SpheneConfigurationBase
         sb.AppendLine($"{nameof(DiscordRoleRegistered)} => {DiscordRoleRegistered}");
         sb.AppendLine($"{nameof(DiscordRoleSupporter)} => {DiscordRoleSupporter}");
         sb.AppendLine($"{nameof(KofiWebhookToken)} => {(string.IsNullOrWhiteSpace(KofiWebhookToken) ? "<empty>" : "<redacted>")}");
+        sb.AppendLine($"{nameof(KofiDaysPerEuro)} => {KofiDaysPerEuro}");
+        sb.AppendLine($"{nameof(KofiMinAmount)} => {KofiMinAmount}");
+        sb.AppendLine($"{nameof(KofiSubscriptionGraceDays)} => {KofiSubscriptionGraceDays}");
+        sb.AppendLine($"{nameof(KofiSupporterReminderDays)} => {KofiSupporterReminderDays}");
+        sb.AppendLine($"{nameof(KofiMaxCreditDays)} => {KofiMaxCreditDays}");
+        sb.AppendLine($"{nameof(KofiPageUrl)} => {KofiPageUrl}");
         sb.AppendLine($"{nameof(KickNonRegisteredUsers)} => {KickNonRegisteredUsers}");
         sb.AppendLine($"{nameof(DiscordChangelogUrl)} => {DiscordChangelogUrl}");
         sb.AppendLine($"{nameof(DiscordPluginMasterUrl)} => {DiscordPluginMasterUrl}");

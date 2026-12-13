@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Discord.Rest;
 using Microsoft.EntityFrameworkCore;
 using SpheneShared.Data;
+using SpheneShared.Models;
 using SpheneShared.Services;
 using SpheneShared.Utils.Configuration;
 using SpheneServices.Discord;
@@ -73,6 +75,24 @@ public sealed class KofiWebhookService
 
         _logger.LogInformation("Processing Ko-fi webhook: Type={type}, FromName={fromName}, Amount={amount}",
             payload.Type, payload.FromName, payload.Amount);
+        return await ProcessPaymentAsync(payload).ConfigureAwait(false);
+    }
+
+    private async Task<bool> ProcessPaymentAsync(KofiWebhookPayload payload)
+    {
+        var creditableAmount = await TryGetCreditableAmountAsync(payload).ConfigureAwait(false);
+        if (creditableAmount == null)
+            return true;
+        var amount = creditableAmount.Value;
+
+        using var dbContext = await _dbContextFactory.CreateDbContextAsync().ConfigureAwait(false);
+        var transactionId = payload.KofiTransactionId;
+        if (!string.IsNullOrEmpty(transactionId)
+            && await dbContext.KofiPayments.AnyAsync(p => p.KofiTransactionId == transactionId).ConfigureAwait(false))
+        {
+            _logger.LogInformation("Ko-fi transaction {transactionId} already processed - skipping duplicate delivery", transactionId);
+            return true;
+        }
 
         var discordId = await TryMatchDiscordUserAsync(payload).ConfigureAwait(false);
         if (discordId == null)
@@ -80,21 +100,121 @@ public sealed class KofiWebhookService
             _logger.LogWarning("Could not match Ko-fi donor to Discord user. FromName={fromName}, Message={message}",
                 payload.FromName, payload.Message);
             await _botServices.LogToChannel(
-                $"Ko-fi donation received from '{payload.FromName}' ({payload.Amount} {payload.Currency}) " +
-                $"but could not match to a Discord user. Message: '{payload.Message}'. " +
+                $"Ko-fi donation received from '{payload.FromName}' ({amount} {payload.Currency}) " +
+                $"but could not match to a Discord user - no supporter credit granted. Message: '{payload.Message}'. " +
                 $"Ask the donor to include their Discord username or ID in the Ko-fi message.").ConfigureAwait(false);
             return true;
         }
 
-        await _botServices.AddSupporterRoleAsync(discordId.Value).ConfigureAwait(false);
+        return await CreditSupporterAsync(dbContext, payload, discordId.Value, amount).ConfigureAwait(false);
+    }
 
-        await UpdateSupporterStatusInDbAsync(discordId.Value, true).ConfigureAwait(false);
+    /// <summary>Validates the payload represents a real payment above the configured
+    /// minimum and returns the parsed amount. Non-payment events, unparseable and
+    /// tiny amounts are logged here and yield null.</summary>
+    private async Task<decimal?> TryGetCreditableAmountAsync(KofiWebhookPayload payload)
+    {
+        // only real payments credit supporter time - shop orders / commissions only get logged
+        var isPayment = string.Equals(payload.Type, "Donation", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(payload.Type, "Subscription", StringComparison.OrdinalIgnoreCase)
+            || payload.IsSubscriptionPayment;
+        if (!isPayment)
+        {
+            _logger.LogInformation("Ignoring Ko-fi webhook of non-payment type {type}", payload.Type);
+            await _botServices.LogToChannel(
+                $"Ko-fi event of type '{payload.Type}' from '{payload.FromName}' - no supporter credit granted.").ConfigureAwait(false);
+            return null;
+        }
+
+        if (!decimal.TryParse(payload.Amount, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed) || parsed <= 0)
+        {
+            _logger.LogWarning("Ko-fi webhook with unparseable amount '{amount}' from {fromName}", payload.Amount, payload.FromName);
+            return null;
+        }
+
+        var minAmount = _configuration.GetValueOrDefault(nameof(ServicesConfiguration.KofiMinAmount), 1d);
+        if ((double)parsed < minAmount)
+        {
+            _logger.LogInformation("Ko-fi donation {amount} {currency} below minimum {minAmount} - no credit granted",
+                parsed, payload.Currency, minAmount);
+            await _botServices.LogToChannel(
+                $"Ko-fi donation from '{payload.FromName}' ({parsed} {payload.Currency}) is below the supporter minimum of {minAmount} - thank them anyway!").ConfigureAwait(false);
+            return null;
+        }
+
+        return parsed;
+    }
+
+    private async Task<bool> CreditSupporterAsync(SpheneDbContext dbContext, KofiWebhookPayload payload, ulong discordId, decimal amount)
+    {
+        var lodestoneAuth = await dbContext.LodeStoneAuth
+            .Include(la => la.User)
+            .SingleOrDefaultAsync(la => la.DiscordId == discordId)
+            .ConfigureAwait(false);
+        if (lodestoneAuth?.User == null)
+        {
+            _logger.LogWarning("Cannot credit supporter days: no LodeStoneAuth found for Discord ID {discordId}", discordId);
+            return true;
+        }
+
+        var daysPerEuro = _configuration.GetValueOrDefault(nameof(ServicesConfiguration.KofiDaysPerEuro), 15d);
+        var graceDays = _configuration.GetValueOrDefault(nameof(ServicesConfiguration.KofiSubscriptionGraceDays), 3);
+        var days = (int)Math.Round((double)amount * daysPerEuro);
+        if (payload.IsSubscriptionPayment)
+            days += graceDays;
+        if (days <= 0)
+        {
+            _logger.LogInformation("Ko-fi donation {amount} {currency} rounds to zero supporter days", amount, payload.Currency);
+            return true;
+        }
+
+        var now = DateTime.UtcNow;
+        var user = lodestoneAuth.User;
+        var baseDate = user.SupporterUntilUtc > now ? user.SupporterUntilUtc.Value : now;
+        var newUntil = baseDate.AddDays(days);
+        var cap = now.AddDays(_configuration.GetValueOrDefault(nameof(ServicesConfiguration.KofiMaxCreditDays), 400));
+        if (newUntil > cap)
+        {
+            newUntil = cap;
+            days = Math.Max(0, (int)Math.Floor((newUntil - baseDate).TotalDays));
+        }
+
+        user.SupporterUntilUtc = newUntil;
+        user.IsSupporter = true;
+        if (await _botServices.AddSupporterRoleAsync(discordId).ConfigureAwait(false))
+            user.SupporterRoleFromKofi = true;
+
+        if (!string.IsNullOrEmpty(payload.KofiTransactionId))
+        {
+            dbContext.KofiPayments.Add(new KofiPayment
+            {
+                KofiTransactionId = payload.KofiTransactionId,
+                ProcessedUtc = now,
+                DiscordId = discordId,
+                UserUID = user.UID,
+                Amount = amount,
+                Currency = payload.Currency,
+                Type = payload.Type,
+                FromName = payload.FromName,
+                DaysGranted = days
+            });
+        }
+
+        dbContext.Users.Update(user);
+        await dbContext.SaveChangesAsync().ConfigureAwait(false);
+
+        var kofiPage = _configuration.GetValueOrDefault(nameof(ServicesConfiguration.KofiPageUrl), string.Empty);
+        var renewHint = string.IsNullOrWhiteSpace(kofiPage) ? string.Empty : $" Renew here: {kofiPage}";
+        await _botServices.SendDirectMessageAsync(discordId,
+            $"Thank you for your Ko-fi support of {amount} {payload.Currency}! " +
+            $"Your supporter perks are now active until {newUntil:yyyy-MM-dd} UTC (+{days} days).{renewHint}").ConfigureAwait(false);
 
         await _botServices.LogToChannel(
-            $"Ko-fi donation from '{payload.FromName}' ({payload.Amount} {payload.Currency}) - " +
-            $"matched to Discord user {discordId.Value}. Supporter role assigned.").ConfigureAwait(false);
+            $"Ko-fi {payload.Type ?? "payment"} from '{payload.FromName}' ({amount} {payload.Currency}) - " +
+            $"matched to Discord user {discordId}: +{days} days, supporter until {newUntil:yyyy-MM-dd}.").ConfigureAwait(false);
 
-        _logger.LogInformation("Supporter role assigned to Discord user {discordId} from Ko-fi donation", discordId.Value);
+        _logger.LogInformation("Credited {days} supporter days to {uid} (Discord {discordId}) - supporter until {until}",
+            days, user.UID, discordId, newUntil);
         return true;
     }
 
@@ -181,26 +301,6 @@ public sealed class KofiWebhookService
     {
         using var dbContext = await _dbContextFactory.CreateDbContextAsync().ConfigureAwait(false);
         return await dbContext.LodeStoneAuth.AnyAsync(la => la.DiscordId == discordId).ConfigureAwait(false);
-    }
-
-    private async Task UpdateSupporterStatusInDbAsync(ulong discordId, bool isSupporter)
-    {
-        using var dbContext = await _dbContextFactory.CreateDbContextAsync().ConfigureAwait(false);
-        var lodestoneAuth = await dbContext.LodeStoneAuth
-            .Include(la => la.User)
-            .SingleOrDefaultAsync(la => la.DiscordId == discordId)
-            .ConfigureAwait(false);
-        if (lodestoneAuth?.User == null)
-        {
-            _logger.LogWarning("Cannot update supporter status: no LodeStoneAuth found for Discord ID {discordId}", discordId);
-            return;
-        }
-        if (lodestoneAuth.User.IsSupporter == isSupporter)
-            return;
-        lodestoneAuth.User.IsSupporter = isSupporter;
-        dbContext.Users.Update(lodestoneAuth.User);
-        await dbContext.SaveChangesAsync().ConfigureAwait(false);
-        _logger.LogInformation("User {uid} supporter status updated to {isSupporter} in DB", lodestoneAuth.User.UID, isSupporter);
     }
 }
 

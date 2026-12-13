@@ -435,6 +435,7 @@ public partial class SpheneHub
                          OtherUserAlias = u.Alias,
                          OtherUserIsSupporter = u.IsSupporter,
                          OtherUserTrialStart = u.SupporterTrialStartUtc,
+                         OtherUserSupporterUntil = u.SupporterUntilUtc,
                          OtherUserDisplayName = u.DisplayName,
                          GID = user.Gid,
                          Synced = user.Synced,
@@ -456,7 +457,7 @@ public partial class SpheneHub
             resultList[0].OtherPermissions,
             resultList.Any(p => string.IsNullOrEmpty(p.GID) && p.IsOutgoingIndividualPair),
             Utils.Extensions.IsSupporterEffective(resultList[0].OtherUserIsSupporter,
-                resultList[0].OtherUserTrialStart),
+                resultList[0].OtherUserTrialStart, resultList[0].OtherUserSupporterUntil),
             resultList[0].OtherUserDisplayName);
     }
 
@@ -553,6 +554,7 @@ public partial class SpheneHub
                          OtherUserAlias = u.Alias,
                          OtherUserIsSupporter = u.IsSupporter,
                          OtherUserTrialStart = u.SupporterTrialStartUtc,
+                         OtherUserSupporterUntil = u.SupporterUntilUtc,
                          OtherUserDisplayName = u.DisplayName,
                          GID = user.Gid,
                          Synced = user.Synced,
@@ -572,7 +574,7 @@ public partial class SpheneHub
                 g.First().OtherPermissions,
                 g.Any(p => string.IsNullOrEmpty(p.GID) && p.IsOutgoingIndividualPair),
                 Utils.Extensions.IsSupporterEffective(g.First().OtherUserIsSupporter,
-                    g.First().OtherUserTrialStart),
+                    g.First().OtherUserTrialStart, g.First().OtherUserSupporterUntil),
                 g.First().OtherUserDisplayName);
         }, StringComparer.Ordinal);
     }

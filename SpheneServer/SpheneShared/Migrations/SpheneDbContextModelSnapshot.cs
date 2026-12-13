@@ -1489,6 +1489,55 @@ namespace SpheneServer.Migrations
                     b.ToTable("group_temp_invites", (string)null);
                 });
 
+            modelBuilder.Entity("SpheneShared.Models.KofiPayment", b =>
+                {
+                    b.Property<string>("KofiTransactionId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("kofi_transaction_id");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("amount");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("currency");
+
+                    b.Property<int>("DaysGranted")
+                        .HasColumnType("integer")
+                        .HasColumnName("days_granted");
+
+                    b.Property<decimal>("DiscordId")
+                        .HasColumnType("numeric(20,0)")
+                        .HasColumnName("discord_id");
+
+                    b.Property<string>("FromName")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("from_name");
+
+                    b.Property<DateTime>("ProcessedUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("processed_utc");
+
+                    b.Property<string>("Type")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("type");
+
+                    b.Property<string>("UserUID")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("user_uid");
+
+                    b.HasKey("KofiTransactionId")
+                        .HasName("pk_kofi_payments");
+
+                    b.ToTable("kofi_payments", (string)null);
+                });
+
             modelBuilder.Entity("SpheneShared.Models.LodeStoneAuth", b =>
                 {
                     b.Property<decimal>("DiscordId")
@@ -2621,9 +2670,21 @@ namespace SpheneServer.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("notification_disabled_kinds");
 
+                    b.Property<DateTime?>("SupporterNoticeForUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("supporter_notice_for_utc");
+
+                    b.Property<bool>("SupporterRoleFromKofi")
+                        .HasColumnType("boolean")
+                        .HasColumnName("supporter_role_from_kofi");
+
                     b.Property<DateTime?>("SupporterTrialStartUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("supporter_trial_start_utc");
+
+                    b.Property<DateTime?>("SupporterUntilUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("supporter_until_utc");
 
                     b.Property<byte[]>("Timestamp")
                         .IsConcurrencyToken()

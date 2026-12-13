@@ -19,6 +19,12 @@ public class KofiWebhookController : Controller
     [HttpPost]
     public async Task<IActionResult> Webhook()
     {
+        if (!Request.HasFormContentType)
+        {
+            _logger.LogWarning("Ko-fi webhook received with non-form content type");
+            return BadRequest("Expected form content type");
+        }
+
         var form = await Request.ReadFormAsync().ConfigureAwait(false);
         if (!form.TryGetValue("data", out var dataValues))
         {
