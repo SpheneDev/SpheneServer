@@ -67,7 +67,7 @@ public class AnnouncementWriter
             error = "Unknown category";
             return false;
         }
-        if (!IsValidUrl(dto.BannerImageUrl) || !IsValidUrl(dto.LinkUrl))
+        if (!IsValidBannerRef(dto.BannerImageUrl) || !IsValidUrl(dto.LinkUrl))
         {
             error = "URLs must start with http:// or https://";
             return false;
@@ -225,6 +225,24 @@ public class AnnouncementWriter
         if (url.Trim().Length > 500) return false;
         return url.TrimStart().StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             || url.TrimStart().StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Banner refs additionally allow uploaded media-store images -
+    /// <c>media:{40-hex}</c>, the content-addressed community-media scheme
+    /// the reader resolves through the media channel.</summary>
+    private static bool IsValidBannerRef(string url)
+    {
+        if (IsValidUrl(url)) return true;
+        var t = (url ?? string.Empty).Trim();
+        if (!t.StartsWith("media:", StringComparison.Ordinal) || t.Length != 46)
+            return false;
+        for (var i = 6; i < t.Length; i++)
+        {
+            var c = t[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+                return false;
+        }
+        return true;
     }
 
     private static string NullIfEmpty(string value)
