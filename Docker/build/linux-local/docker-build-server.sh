@@ -1,4 +1,4 @@
 #!/bin/sh
 cd ../../../../
-docker build -t sphene-server:latest . -f server/Docker/build/Dockerfile-SpheneServer --no-cache --pull --force-rm
+DOCKER_BUILDKIT=1 docker build -t sphene-server:latest . --target server -f server/Docker/build/Dockerfile
 cd server/Docker/build/linux-local

@@ -1,4 +1,5 @@
 @echo off
 cd ..\..\..\..\
-docker build -t sphene-services:latest . -f server\Docker\build\Dockerfile-SpheneServices --no-cache --pull --force-rm
+set DOCKER_BUILDKIT=1
+docker build -t sphene-services:latest . --target services -f server\Docker\build\Dockerfile
 cd server\Docker\build\windows-local
