@@ -20,7 +20,7 @@ public class ServicesConfiguration : SpheneConfigurationBase
     public string KofiWebhookToken { get; set; } = string.Empty;
     public string DiscordChangelogUrl { get; set; } = DefaultDiscordChangelogUrl;
     public string DiscordPluginMasterUrl { get; set; } = DefaultDiscordPluginMasterUrl;
-    public Uri MainServerAddress { get; set; } = null;
+    public new Uri MainServerAddress { get; set; } = null;
     public Dictionary<ulong, string> VanityRoles { get; set; } = new Dictionary<ulong, string>();
 
     public override string ToString()

@@ -162,7 +162,9 @@ public class Startup
 
         // configure redis for SignalR
         var redisConnection = spheneConfig.GetValue(nameof(ServerConfiguration.RedisConnectionString), string.Empty);
+#pragma warning disable IDISP004 // startup-only provider, lives until process exit
         var logger = services.BuildServiceProvider().GetRequiredService<ILogger<Startup>>();
+#pragma warning restore IDISP004
         logger.LogInformation("Redis connection string from config: '{RedisConnection}'", redisConnection);
         signalRServiceBuilder.AddStackExchangeRedis(redisConnection, options => { });
 
@@ -364,8 +366,10 @@ public class Startup
         app.UseWebSockets();
         app.UseHttpMetrics();
 
+#pragma warning disable IDISP001, IDISP004 // metrics server lives for the app lifetime
         var metricServer = new KestrelMetricServer(config.GetValueOrDefault<int>(nameof(SpheneConfigurationBase.MetricsPort), 4980));
         metricServer.Start();
+#pragma warning restore IDISP001, IDISP004
 
         app.UseAuthentication();
         app.UseAuthorization();

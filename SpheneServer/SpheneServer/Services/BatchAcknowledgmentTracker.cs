@@ -13,7 +13,7 @@ public class BatchAcknowledgmentSession
     public bool IsCompleted => PendingRecipients.Count == 0;
 }
 
-public class BatchAcknowledgmentTracker
+public sealed class BatchAcknowledgmentTracker : IDisposable
 {
     private readonly ConcurrentDictionary<string, BatchAcknowledgmentSession> _sessions = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;

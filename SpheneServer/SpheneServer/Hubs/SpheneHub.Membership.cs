@@ -330,7 +330,7 @@ public partial class SpheneHub
             .ToListAsync().ConfigureAwait(false);
         foreach (var s in staffBits)
         {
-            if (((SyncshellStaffPermission)s.Permissions & SyncshellStaffPermission.ManageMembership) != 0)
+            if (((SyncshellStaffPermission)s.Permissions & SyncshellStaffPermission.ManageMembership) != SyncshellStaffPermission.None)
                 uids.Add(s.UserUID);
         }
         return [.. uids];

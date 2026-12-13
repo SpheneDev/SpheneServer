@@ -106,7 +106,7 @@ public sealed partial class EntityReferenceService
         var inFence = false;
         while (i < body.Length)
         {
-            if (body.AsSpan(i).StartsWith("```"))
+            if (body.AsSpan(i).StartsWith("```", StringComparison.Ordinal))
             {
                 inFence = !inFence;
                 sb.Append("   ");

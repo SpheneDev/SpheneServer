@@ -325,8 +325,10 @@ public static class CommunityCommentService
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
         // The table name comes from the closed enum set - never user input.
+#pragma warning disable EF1002
         await db.Database.ExecuteSqlRawAsync(
             $"SELECT 1 FROM {table} WHERE id = {{0}} FOR UPDATE", targetId).ConfigureAwait(false);
+#pragma warning restore EF1002
     }
 
     private static async Task<ICommentThreadHost?> LoadParentAsync(

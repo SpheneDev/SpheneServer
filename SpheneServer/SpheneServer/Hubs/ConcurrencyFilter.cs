@@ -78,20 +78,13 @@ public sealed class ConcurrencyFilter : IHubFilter, IDisposable
 
         try
         {
-            var lease = await _limiter.AcquireAsync(1, combinedCts.Token).ConfigureAwait(false);
-            try
+            using var lease = await _limiter.AcquireAsync(1, combinedCts.Token).ConfigureAwait(false);
+            if (!lease.IsAcquired)
             {
-                if (!lease.IsAcquired)
-                {
-                    throw new HubException("Concurrency limit exceeded. Try again later.");
-                }
+                throw new HubException("Concurrency limit exceeded. Try again later.");
+            }
 
-                return await next(invocationContext).ConfigureAwait(false);
-            }
-            finally
-            {
-                lease.Dispose();
-            }
+            return await next(invocationContext).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (invocationContext.Context.ConnectionAborted.IsCancellationRequested)
         {

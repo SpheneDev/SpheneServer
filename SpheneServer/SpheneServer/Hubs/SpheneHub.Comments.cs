@@ -441,7 +441,7 @@ public partial class SpheneHub
             ReactionTargetKind.Blog => CommentTargetKind.Blog,
             _ => (CommentTargetKind)(-1),
         };
-        if (commentKind < 0) return (0, 0, null, null);
+        if ((int)commentKind < 0) return (0, 0, null, null);
         var acc = await ResolveCommentTargetAsync(commentKind, dto.TargetId,
             dto.OwnerUid, dto.Group?.GID).ConfigureAwait(false);
         return ((int)dto.TargetKind, dto.TargetId, acc, null);

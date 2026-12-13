@@ -1,13 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using System.Reflection;
-using Microsoft.Extensions.Logging;
 
 namespace SpheneShared.Utils;
 
 public class AllowedControllersFeatureProvider : ControllerFeatureProvider
 {
-    private readonly ILogger _logger;
     private readonly Type[] _allowedTypes;
 
     public AllowedControllersFeatureProvider(params Type[] allowedTypes)

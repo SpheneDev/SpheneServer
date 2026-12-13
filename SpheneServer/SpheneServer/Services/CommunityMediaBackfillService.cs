@@ -45,6 +45,12 @@ public sealed class CommunityMediaBackfillService : BackgroundService
         _httpClient = httpHandler == null ? new HttpClient() : new HttpClient(httpHandler);
     }
 
+    public override void Dispose()
+    {
+        _httpClient.Dispose();
+        base.Dispose();
+    }
+
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
