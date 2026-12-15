@@ -88,7 +88,11 @@ public sealed class R2StorageService
                 Key = key,
                 FilePath = localFilePath,
                 ContentType = "application/octet-stream",
-                DisablePayloadSigning = true
+                // R2 does not support streaming SigV4 nor the SDK default
+                // checksum (CRC32 HashStream wraps the payload and sporadically
+                // trips "content would exceed Content-Length" on upload).
+                DisablePayloadSigning = true,
+                DisableDefaultChecksumValidation = true
             }, ct).ConfigureAwait(false);
 
             _logger.LogInformation("R2 upload completed: {hash} => {bucket}/{key}", hash, bucket, key);
