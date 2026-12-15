@@ -278,7 +278,7 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
             }
             catch (Exception ex)
             {
-                _userConnections.Remove(UserUID, out _);
+                TryRemoveConnectionRegistration(UserUID, Context.ConnectionId);
                 _logger.LogWarning(ex, "connect post-setup failed (conn={connId})", Context.ConnectionId);
             }
         }
@@ -316,24 +316,52 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
         }
     }
 
+    /// <summary>
+    /// Atomically drops this user's registration only while the stored connection id is
+    /// still <paramref name="connectionId"/> - a newer reconnect for the same user that
+    /// already registered must never be wiped by an older connection's teardown.
+    /// The client version entry is removed together with its owning connection.
+    /// </summary>
+    private static bool TryRemoveConnectionRegistration(string uid, string connectionId)
+    {
+        var removed = ((ICollection<KeyValuePair<string, string>>)_userConnections)
+            .Remove(new KeyValuePair<string, string>(uid, connectionId));
+        if (removed)
+        {
+            _userClientVersions.TryRemove(uid, out _);
+        }
+        return removed;
+    }
+
     [Authorize(Policy = "Authenticated")]
     public override async Task OnDisconnectedAsync(Exception exception)
     {
-        if (_userConnections.TryGetValue(UserUID, out var connectionId)
-            && string.Equals(connectionId, Context.ConnectionId, StringComparison.Ordinal))
+        // Drop our registration first and atomically: if a newer reconnect already owns
+        // the user entry, the user never went offline - skip all teardown so their fresh
+        // connection keeps presence, version and visibility state.
+        if (!TryRemoveConnectionRegistration(UserUID, Context.ConnectionId))
         {
-            _SpheneMetrics.DecGaugeWithLabels(MetricsAPI.GaugeConnections, labels: Continent);
+            _logger.LogCallWarning(SpheneHubLogger.Args(_contextAccessor.GetIpAddress(), "ObsoleteId", UserUID, Context.ConnectionId));
+            await base.OnDisconnectedAsync(exception).ConfigureAwait(false);
+            return;
+        }
 
-            try
+        _SpheneMetrics.DecGaugeWithLabels(MetricsAPI.GaugeConnections, labels: Continent);
+
+        try
+        {
+            await GposeLobbyLeave().ConfigureAwait(false);
+
+            await _onlineSyncedPairCacheService.DisposePlayer(UserUID).ConfigureAwait(false);
+
+            _logger.LogInfo("disconnected (conn={connId}, ident={ident})", Context.ConnectionId, UserCharaIdent);
+            if (exception != null)
+                _logger.LogCallWarning(SpheneHubLogger.Args(_contextAccessor.GetIpAddress(), Context.ConnectionId, exception.Message, exception.StackTrace));
+
+            // A reconnect landing mid-teardown re-registered the user already - their
+            // presence now belongs to the new connection, so skip the offline announce.
+            if (!_userConnections.ContainsKey(UserUID))
             {
-                await GposeLobbyLeave().ConfigureAwait(false);
-
-                await _onlineSyncedPairCacheService.DisposePlayer(UserUID).ConfigureAwait(false);
-
-                _logger.LogInfo("disconnected (conn={connId}, ident={ident})", Context.ConnectionId, UserCharaIdent);
-                if (exception != null)
-                    _logger.LogCallWarning(SpheneHubLogger.Args(_contextAccessor.GetIpAddress(), Context.ConnectionId, exception.Message, exception.StackTrace));
-
                 await RemoveUserFromRedis().ConfigureAwait(false);
 
                 _spheneCensus.ClearStatistics(UserUID);
@@ -343,22 +371,13 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
                 DbContext.RemoveRange(DbContext.Files.Where(f => !f.Uploaded && f.UploaderUID == UserUID));
                 await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-            }
-            catch (Exception ex)
-            {
-                _logger.LogCallWarning(SpheneHubLogger.Args("Disconnect cleanup failed", ex.Message));
-            }
-            finally
-            {
-                _userConnections.Remove(UserUID, out _);
-                _userClientVersions.Remove(UserUID, out _);
                 CleanupAcknowledgmentMappingsForUser(UserUID);
                 await ResetMutualVisibilityForUserAsync(UserUID).ConfigureAwait(false);
             }
         }
-        else
+        catch (Exception ex)
         {
-            _logger.LogCallWarning(SpheneHubLogger.Args(_contextAccessor.GetIpAddress(), "ObsoleteId", UserUID, Context.ConnectionId));
+            _logger.LogCallWarning(SpheneHubLogger.Args("Disconnect cleanup failed", ex.Message));
         }
 
         await base.OnDisconnectedAsync(exception).ConfigureAwait(false);

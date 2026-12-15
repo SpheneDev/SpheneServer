@@ -29,21 +29,6 @@ public class User
     /// non-null means the trial has been used (whether active or expired).</summary>
     public DateTime? SupporterTrialStartUtc { get; set; }
 
-    /// <summary>End of the paid Ko-fi supporter credit - while in the future the
-    /// user is an effective supporter regardless of Discord role state. Stacked by
-    /// every webhook payment; expiry is enforced by the periodic supporter sync.</summary>
-    public DateTime? SupporterUntilUtc { get; set; }
-
-    /// <summary>True when the Discord supporter role was granted through a Ko-fi
-    /// donation and may therefore be removed once the credit expires. Roles granted
-    /// by other sources (Patreon bot, manual assignment) are left untouched.</summary>
-    public bool SupporterRoleFromKofi { get; set; } = false;
-
-    /// <summary>The <see cref="SupporterUntilUtc"/> instant for which the expiry
-    /// reminder DM was already sent - prevents repeated reminders and resets
-    /// implicitly once a new payment extends the window.</summary>
-    public DateTime? SupporterNoticeForUtc { get; set; }
-
     public DateTime LastLoggedIn { get; set; }
     [MaxLength(15)]
     public string Alias { get; set; }

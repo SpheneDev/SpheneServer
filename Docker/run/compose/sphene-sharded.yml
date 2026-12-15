@@ -182,14 +182,9 @@ services:
       Sphene__KickNonRegisteredUsers: "${KICK_NON_REGISTERED_USERS:-false}"
       Sphene__DiscordChangelogUrl: "${DISCORD_CHANGELOG_URL:-https://raw.githubusercontent.com/SpheneDev/repo/refs/heads/main/changelogs/sphene.json}"
       Sphene__DiscordPluginMasterUrl: "${DISCORD_PLUGIN_MASTER_URL:-https://raw.githubusercontent.com/SpheneDev/repo/refs/heads/main/plogonmaster.json}"
-      # Ko-fi supporter integration
+      # Ko-fi donation webhook (donations only - supporter perks come from
+      # Patreon's Discord integration, no other Ko-fi config needed)
       Sphene__KofiWebhookToken: "${KOFI_WEBHOOK_TOKEN:-}"
-      Sphene__KofiDaysPerEuro: "${KOFI_DAYS_PER_EURO:-15}"
-      Sphene__KofiMinAmount: "${KOFI_MIN_AMOUNT:-1}"
-      Sphene__KofiSubscriptionGraceDays: "${KOFI_SUBSCRIPTION_GRACE_DAYS:-3}"
-      Sphene__KofiSupporterReminderDays: "${KOFI_SUPPORTER_REMINDER_DAYS:-5}"
-      Sphene__KofiMaxCreditDays: "${KOFI_MAX_CREDIT_DAYS:-400}"
-      Sphene__KofiPageUrl: "${KOFI_PAGE_URL:-}"
       ConnectionStrings__DefaultConnection: "Host=/var/run/postgresql;Port=${POSTGRES_PORT:-5432};Database=${POSTGRES_DB:-sphene};Username=${POSTGRES_USER:-sphene};Password=${POSTGRES_PASSWORD:-secretdevpassword};Keepalive=15;Minimum Pool Size=10;Maximum Pool Size=50;No Reset On Close=true;Max Auto Prepare=50;Enlist=false"
       POSTGRES_HOST: "${POSTGRES_HOST:-postgres}"
       POSTGRES_PORT: "${POSTGRES_PORT:-5432}"

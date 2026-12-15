@@ -1468,10 +1468,10 @@ public partial class SpheneHub
         if (!string.IsNullOrEmpty(dto.RowImageBase64) || dto.Theme != null)
         {
             var supporter = await DbContext.Users.Where(u => u.UID == UserUID)
-                .Select(u => new { u.IsSupporter, u.SupporterTrialStartUtc, u.SupporterUntilUtc })
+                .Select(u => new { u.IsSupporter, u.SupporterTrialStartUtc })
                 .SingleOrDefaultAsync().ConfigureAwait(false);
             effectiveSupporter = supporter != null
-                && Utils.Extensions.IsSupporterEffective(supporter.IsSupporter, supporter.SupporterTrialStartUtc, supporter.SupporterUntilUtc);
+                && Utils.Extensions.IsSupporterEffective(supporter.IsSupporter, supporter.SupporterTrialStartUtc);
         }
 
         if (!string.IsNullOrEmpty(dto.RowImageBase64))

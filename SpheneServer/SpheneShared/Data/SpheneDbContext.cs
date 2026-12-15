@@ -78,7 +78,6 @@ public class SpheneDbContext : DbContext
     public DbSet<ChatMessageCipher> ChatMessageCiphers { get; set; }
     public DbSet<ChatDeviceKey> ChatDeviceKeys { get; set; }
     public DbSet<ChatKeyBackup> ChatKeyBackups { get; set; }
-    public DbSet<KofiPayment> KofiPayments { get; set; }
     public DbSet<SyncshellCommunityGalleryAlbum> SyncshellCommunityGalleryAlbums { get; set; }
     public DbSet<SyncshellCommunityStaffRole> SyncshellCommunityStaffRoles { get; set; }
     public DbSet<SyncshellCommunityStaffAssignment> SyncshellCommunityStaffAssignments { get; set; }

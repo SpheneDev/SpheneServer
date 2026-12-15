@@ -377,14 +377,8 @@ internal class DiscordBot : IHostedService
             .AsNoTracking()
             .ToListAsync(token).ConfigureAwait(false);
 
-        var reminderDays = _configurationService.GetValueOrDefault(nameof(ServicesConfiguration.KofiSupporterReminderDays), 5);
-        var kofiPage = _configurationService.GetValueOrDefault(nameof(ServicesConfiguration.KofiPageUrl), string.Empty);
-        var now = DateTime.UtcNow;
-
         int addedSupporters = 0;
         int removedSupporters = 0;
-        int removedKofiRoles = 0;
-        int remindersSent = 0;
 
         foreach (var lodestoneAuth in allLodestoneAuths)
         {
@@ -398,90 +392,31 @@ internal class DiscordBot : IHostedService
             var dbUser = await dbContext.Users.SingleOrDefaultAsync(u => u.UID == lodestoneAuth.User.UID, token).ConfigureAwait(false);
             if (dbUser == null) continue;
 
-            var delta = ApplySupporterFlag(dbContext, dbUser, hasRole, now);
-            if (delta > 0) addedSupporters++;
-            else if (delta < 0) removedSupporters++;
-
-            if (await RevokeExpiredKofiRoleAsync(dbContext, dbUser, lodestoneAuth.DiscordId, hasRole, now).ConfigureAwait(false))
-                removedKofiRoles++;
-
-            if (await SendExpiryReminderAsync(dbContext, dbUser, lodestoneAuth.DiscordId, now, reminderDays, kofiPage).ConfigureAwait(false))
-                remindersSent++;
+            if (hasRole && !dbUser.IsSupporter)
+            {
+                dbUser.IsSupporter = true;
+                dbContext.Users.Update(dbUser);
+                addedSupporters++;
+                _logger.LogInformation("User {uid} marked as supporter (Discord role detected)", dbUser.UID);
+            }
+            else if (!hasRole && dbUser.IsSupporter)
+            {
+                dbUser.IsSupporter = false;
+                dbContext.Users.Update(dbUser);
+                removedSupporters++;
+                _logger.LogInformation("User {uid} supporter status removed (Discord role no longer present)", dbUser.UID);
+            }
         }
 
-        if (addedSupporters > 0 || removedSupporters > 0 || removedKofiRoles > 0 || remindersSent > 0)
+        if (addedSupporters > 0 || removedSupporters > 0)
         {
             await dbContext.SaveChangesAsync(token).ConfigureAwait(false);
-            await _botServices.LogToChannel(
-                $"Supporter sync complete. Added: {addedSupporters}, Removed: {removedSupporters}, " +
-                $"Ko-fi roles revoked: {removedKofiRoles}, expiry reminders sent: {remindersSent}").ConfigureAwait(false);
+            await _botServices.LogToChannel($"Supporter role sync complete. Added: {addedSupporters}, Removed: {removedSupporters}").ConfigureAwait(false);
         }
         else
         {
             _logger.LogDebug("Supporter role sync complete. No changes needed.");
         }
-    }
-
-    /// <summary>IsSupporter is the union of the Discord supporter role and live
-    /// Ko-fi credit - returns +1 when the flag was enabled, -1 when disabled.</summary>
-    private int ApplySupporterFlag(SpheneDbContext dbContext, User dbUser, bool hasRole, DateTime now)
-    {
-        var hasCredit = dbUser.SupporterUntilUtc > now;
-        var shouldBeSupporter = hasRole || hasCredit;
-
-        if (shouldBeSupporter && !dbUser.IsSupporter)
-        {
-            dbUser.IsSupporter = true;
-            dbContext.Users.Update(dbUser);
-            _logger.LogInformation("User {uid} marked as supporter (role: {hasRole}, credit: {hasCredit})", dbUser.UID, hasRole, hasCredit);
-            return 1;
-        }
-        if (!shouldBeSupporter && dbUser.IsSupporter)
-        {
-            dbUser.IsSupporter = false;
-            dbContext.Users.Update(dbUser);
-            _logger.LogInformation("User {uid} supporter status removed (no role, no credit)", dbUser.UID);
-            return -1;
-        }
-        return 0;
-    }
-
-    /// <summary>Roles granted by a Ko-fi payment get revoked once the credit lapses;
-    /// roles from other sources (Patreon, manual) are never touched here.</summary>
-    private async Task<bool> RevokeExpiredKofiRoleAsync(SpheneDbContext dbContext, User dbUser,
-        ulong discordId, bool hasRole, DateTime now)
-    {
-        if (!dbUser.SupporterRoleFromKofi || dbUser.SupporterUntilUtc > now)
-            return false;
-
-        dbUser.SupporterRoleFromKofi = false;
-        dbContext.Users.Update(dbUser);
-        if (!hasRole) return false;
-
-        await _botServices.RemoveSupporterRoleAsync(discordId).ConfigureAwait(false);
-        _logger.LogInformation("User {uid} Ko-fi supporter role removed (credit expired)", dbUser.UID);
-        return true;
-    }
-
-    /// <summary>Sends the expiry reminder DM once per credit window - the stored
-    /// notice marker is per <c>SupporterUntilUtc</c> instant, so a new payment
-    /// automatically re-arms the reminder for the extended window.</summary>
-    private async Task<bool> SendExpiryReminderAsync(SpheneDbContext dbContext, User dbUser,
-        ulong discordId, DateTime now, int reminderDays, string kofiPage)
-    {
-        if (dbUser.SupporterUntilUtc is not { } until || until <= now) return false;
-        if (until - now > TimeSpan.FromDays(reminderDays)) return false;
-        if (dbUser.SupporterNoticeForUtc == until) return false;
-
-        var renewHint = string.IsNullOrWhiteSpace(kofiPage) ? string.Empty : $" You can extend it here: {kofiPage}";
-        var sent = await _botServices.SendDirectMessageAsync(discordId,
-            $"Heads up! Your supporter perks expire on {until:yyyy-MM-dd} UTC.{renewHint}").ConfigureAwait(false);
-        if (!sent) return false;
-
-        dbUser.SupporterNoticeForUtc = until;
-        dbContext.Users.Update(dbUser);
-        _logger.LogInformation("Sent supporter expiry reminder to user {uid} (expires {until})", dbUser.UID, until);
-        return true;
     }
 
     private async Task RemoveUsersNotInVanityRole(CancellationToken token)

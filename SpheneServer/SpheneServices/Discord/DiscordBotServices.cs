@@ -137,17 +137,14 @@ public class DiscordBotServices
         return true;
     }
 
-    /// <summary>Adds the supporter role; returns true only when the role was
-    /// actually granted by this call (false when already present or not possible).</summary>
-    public async Task<bool> AddSupporterRoleAsync(ulong discordId)
+    public async Task AddSupporterRoleAsync(ulong discordId)
     {
         var supporterRole = _configuration.GetValueOrDefault<ulong?>(nameof(ServicesConfiguration.DiscordRoleSupporter), null);
-        if (supporterRole == null || _guild == null) return false;
+        if (supporterRole == null || _guild == null) return;
         var restUser = await _guild.GetUserAsync(discordId).ConfigureAwait(false);
-        if (restUser == null) return false;
-        if (restUser.RoleIds.Contains(supporterRole.Value)) return false;
+        if (restUser == null) return;
+        if (restUser.RoleIds.Contains(supporterRole.Value)) return;
         await RetryAsync(restUser.AddRoleAsync(supporterRole.Value), restUser, "Add Supporter Role").ConfigureAwait(false);
-        return true;
     }
 
     public async Task RemoveSupporterRoleAsync(ulong discordId)
@@ -158,26 +155,6 @@ public class DiscordBotServices
         if (restUser == null) return;
         if (!restUser.RoleIds.Contains(supporterRole.Value)) return;
         await RetryAsync(restUser.RemoveRoleAsync(supporterRole.Value), restUser, "Remove Supporter Role").ConfigureAwait(false);
-    }
-
-    /// <summary>Sends a DM to a guild member; false when the member is unknown
-    /// or their DMs are closed. Failures are logged but never thrown.</summary>
-    public async Task<bool> SendDirectMessageAsync(ulong discordId, string message)
-    {
-        if (_guild == null) return false;
-        var restUser = await _guild.GetUserAsync(discordId).ConfigureAwait(false);
-        if (restUser == null) return false;
-        try
-        {
-            var dmChannel = await restUser.CreateDMChannelAsync().ConfigureAwait(false);
-            await dmChannel.SendMessageAsync(message).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Logger.LogDebug(ex, "Could not DM Discord user {discordId}", discordId);
-            return false;
-        }
     }
 
     public async Task<bool> HasSupporterRoleAsync(ulong discordId)

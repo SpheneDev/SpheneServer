@@ -21,7 +21,7 @@ public class KofiWebhookController : Controller
     {
         if (!Request.HasFormContentType)
         {
-            _logger.LogWarning("Ko-fi webhook received with non-form content type");
+            _logger.LogWarning("Ko-fi webhook received with non-form content type {contentType}", Request.ContentType);
             return BadRequest("Expected form content type");
         }
 
