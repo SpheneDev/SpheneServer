@@ -3213,6 +3213,42 @@ public partial class SpheneHub
     }
 
     /// <summary>
+    /// Single-image read for viewers that initially received only a compact
+    /// feed representation. Access mirrors the member gallery surface:
+    /// membership or staff affiliation is required, hidden review states and
+    /// audiences never leak their payload.
+    /// </summary>
+    [Authorize(Policy = "Identified")]
+    public async Task<SyncshellGalleryImageDto?> GroupGetCommunityGalleryImage(
+        SyncshellGalleryImageRequestDto dto)
+    {
+        _logger.LogCall(SpheneHubLogger.Args(dto));
+
+        var image = await DbContext.SyncshellCommunityGallery
+            .AsNoTracking()
+            .SingleOrDefaultAsync(g => g.Id == dto.ImageId && g.GroupGID == dto.Group.GID)
+            .ConfigureAwait(false);
+        if (image == null) return null;
+
+        var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID, UserUID).ConfigureAwait(false);
+        var isStaff = await IsCommunityStaff(dto.Group.GID).ConfigureAwait(false);
+        if (!isMember && !isStaff) return null;
+
+        var isUploader = string.Equals(image.UploadedByUid, UserUID, StringComparison.Ordinal);
+        var published = image.Status == (int)SyncshellGalleryImageStatus.Published;
+        if ((!published && !isStaff && !isUploader)
+            || !GalleryAudienceVisible(image.Audience, image.AllowedUidsJson, isStaff, image.UploadedByUid))
+        {
+            return null;
+        }
+
+        var likeData = await GetGalleryLikeData([image.Id]).ConfigureAwait(false);
+        return MapGallery(image,
+            likeData.Counts.GetValueOrDefault(image.Id),
+            likeData.Mine.Contains(image.Id));
+    }
+
+    /// <summary>
     /// Toggles the caller's like on a gallery image - members only; returns
     /// the resulting liked-state + total so the client can patch its copy.
     /// </summary>
