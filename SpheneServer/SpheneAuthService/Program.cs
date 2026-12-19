@@ -1,3 +1,5 @@
+using SpheneShared.Utils;
+
 namespace SpheneAuthService;
 
 public class Program
@@ -48,6 +50,7 @@ public class Program
                 {
                     builder.AddConfiguration(ctx.Configuration.GetSection("Logging"));
                     builder.AddFile(o => o.RootPath = AppContext.BaseDirectory);
+                    FileLoggingProbe.Check(AppContext.BaseDirectory);
                 });
                 webBuilder.UseStartup(ctx => new Startup(ctx.Configuration, logger));
             });

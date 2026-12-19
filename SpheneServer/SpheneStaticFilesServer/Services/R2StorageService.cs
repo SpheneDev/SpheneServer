@@ -81,19 +81,62 @@ public sealed class R2StorageService
         try
         {
             var key = BuildObjectKey(hash);
-            _logger.LogDebug("R2 upload starting: {hash} => {bucket}/{key}", hash, bucket, key);
-            await client.PutObjectAsync(new PutObjectRequest
+            var localLength = new FileInfo(localFilePath).Length;
+
+            try
             {
-                BucketName = bucket,
-                Key = key,
-                FilePath = localFilePath,
-                ContentType = "application/octet-stream",
-                // R2 does not support streaming SigV4 nor the SDK default
-                // checksum (CRC32 HashStream wraps the payload and sporadically
-                // trips "content would exceed Content-Length" on upload).
-                DisablePayloadSigning = true,
-                DisableDefaultChecksumValidation = true
-            }, ct).ConfigureAwait(false);
+                // Skip keys already durable in R2 - hashes are content-addressed,
+                // so a byte-size match proves the right payload is stored.
+                var metadata = await client.GetObjectMetadataAsync(new GetObjectMetadataRequest
+                {
+                    BucketName = bucket,
+                    Key = key
+                }, ct).ConfigureAwait(false);
+                if (metadata.ContentLength == localLength)
+                {
+                    return true;
+                }
+                _logger.LogWarning("R2 object size mismatch for {hash} (remote {remote} vs local {local}); re-uploading",
+                    hash, metadata.ContentLength, localLength);
+            }
+            catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                // not in R2 yet - fall through to upload
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // HEAD failing must not block the actual upload
+                _logger.LogDebug(ex, "R2 metadata check failed for {hash}; attempting upload anyway", hash);
+            }
+
+            _logger.LogDebug("R2 upload starting: {hash} => {bucket}/{key}", hash, bucket, key);
+            const int maxAttempts = 3;
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await client.PutObjectAsync(new PutObjectRequest
+                    {
+                        BucketName = bucket,
+                        Key = key,
+                        FilePath = localFilePath,
+                        ContentType = "application/octet-stream",
+                        // R2 does not support streaming SigV4 nor the SDK default
+                        // checksum (CRC32 HashStream wraps the payload and sporadically
+                        // trips "content would exceed Content-Length" on upload).
+                        DisablePayloadSigning = true,
+                        DisableDefaultChecksumValidation = true
+                    }, ct).ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception ex) when (attempt < maxAttempts && ex is not OperationCanceledException)
+                {
+                    // Signature mismatches and mid-body connection failures are
+                    // sporadic on R2 - a fresh attempt almost always lands.
+                    _logger.LogDebug(ex, "R2 upload attempt {attempt}/{maxAttempts} failed for {hash}; retrying", attempt, maxAttempts, hash);
+                    await Task.Delay(TimeSpan.FromMilliseconds(500 * attempt), ct).ConfigureAwait(false);
+                }
+            }
 
             _logger.LogInformation("R2 upload completed: {hash} => {bucket}/{key}", hash, bucket, key);
             return true;
@@ -154,6 +197,36 @@ public sealed class R2StorageService
     public bool IsEnabled()
     {
         return _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.EnableR2Storage), false);
+    }
+
+    /// <summary>Verifies a hash is durably present in R2 (HEAD + byte-size match).
+    /// Conservative: any error or missing config counts as "not verified" so
+    /// callers never treat an unknown object as durable.</summary>
+    public async Task<bool> ExistsAsync(string hash, long expectedSize, CancellationToken ct)
+    {
+        if (!IsEnabled())
+        {
+            return false;
+        }
+
+        if (!TryGetClient(out var client, out var bucket))
+        {
+            return false;
+        }
+
+        try
+        {
+            var metadata = await client.GetObjectMetadataAsync(new GetObjectMetadataRequest
+            {
+                BucketName = bucket,
+                Key = BuildObjectKey(hash.ToUpperInvariant())
+            }, ct).ConfigureAwait(false);
+            return expectedSize <= 0 || metadata.ContentLength == expectedSize;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private bool TryGetClient(out AmazonS3Client client, out string bucket)

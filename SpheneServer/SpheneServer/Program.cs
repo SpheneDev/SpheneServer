@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using SpheneShared.Data;
 using SpheneShared.Metrics;
 using SpheneShared.Services;
+using SpheneShared.Utils;
 using SpheneShared.Utils.Configuration;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -195,6 +196,7 @@ public class Program
                 {
                     builder.AddConfiguration(ctx.Configuration.GetSection("Logging"));
                     builder.AddFile(o => o.RootPath = AppContext.BaseDirectory);
+                    FileLoggingProbe.Check(AppContext.BaseDirectory);
                 });
                 webBuilder.UseStartup(ctx => new Startup(ctx.Configuration, logger));
             });

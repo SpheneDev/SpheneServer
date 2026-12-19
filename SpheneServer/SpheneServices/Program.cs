@@ -1,5 +1,6 @@
 ﻿using SpheneServices;
 using SpheneShared.Services;
+using SpheneShared.Utils;
 using SpheneShared.Utils.Configuration;
 
 public class Program
@@ -48,6 +49,7 @@ public class Program
                 {
                     builder.AddConfiguration(ctx.Configuration.GetSection("Logging"));
                     builder.AddFile(o => o.RootPath = AppContext.BaseDirectory);
+                    FileLoggingProbe.Check(AppContext.BaseDirectory);
                 });
                 webBuilder.ConfigureKestrel((opt) =>
                 {

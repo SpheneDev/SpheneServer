@@ -28,8 +28,10 @@ RUN --mount=type=cache,id=sphene-nuget,target=/root/.nuget/packages \
 COPY server/SpheneServer/.editorconfig /server/SpheneServer/.editorconfig
 COPY SpheneAPI /SpheneAPI
 COPY server/SpheneServer/SpheneShared /server/SpheneServer/SpheneShared
+COPY server/Docker/build/verify-nuget-cache.sh /verify-nuget-cache.sh
 
 RUN --mount=type=cache,id=sphene-nuget,target=/root/.nuget/packages \
+    sh /verify-nuget-cache.sh && \
     dotnet build /server/SpheneServer/SpheneShared/SpheneShared.csproj \
       -c Release --no-restore
 
@@ -41,6 +43,7 @@ COPY server/SpheneServer/SpheneServices /server/SpheneServer/SpheneServices
 COPY server/SpheneServer/SpheneStaticFilesServer /server/SpheneServer/SpheneStaticFilesServer
 
 RUN --mount=type=cache,id=sphene-nuget,target=/root/.nuget/packages \
+    sh /verify-nuget-cache.sh && \
     dotnet publish /server/SpheneServer/SpheneServer/SpheneServer.csproj \
       -c Release -r linux-x64 --self-contained false --no-restore -o /out/server && \
     dotnet publish /server/SpheneServer/SpheneAuthService/SpheneAuthService.csproj \

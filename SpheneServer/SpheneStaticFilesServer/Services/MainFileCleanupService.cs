@@ -16,16 +16,19 @@ public class MainFileCleanupService : IHostedService
     private readonly IDbContextFactory<SpheneDbContext> _dbContextFactory;
     private readonly ILogger<MainFileCleanupService> _logger;
     private readonly SpheneMetrics _metrics;
+    private readonly R2StorageService _r2Storage;
     private CancellationTokenSource _cleanupCts;
 
     public MainFileCleanupService(SpheneMetrics metrics, ILogger<MainFileCleanupService> logger,
         IConfigurationService<StaticFilesServerConfiguration> configuration,
-        IDbContextFactory<SpheneDbContext> dbContextFactory)
+        IDbContextFactory<SpheneDbContext> dbContextFactory,
+        R2StorageService r2Storage)
     {
         _metrics = metrics;
         _logger = logger;
         _configuration = configuration;
         _dbContextFactory = dbContextFactory;
+        _r2Storage = r2Storage;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -46,7 +49,8 @@ public class MainFileCleanupService : IHostedService
         return Task.CompletedTask;
     }
 
-    private List<FileInfo> CleanUpFilesBeyondSizeLimit(List<FileInfo> files, double sizeLimit, bool deleteFromDb, SpheneDbContext dbContext, CancellationToken ct)
+    private async Task<List<FileInfo>> CleanUpFilesBeyondSizeLimit(List<FileInfo> files, double sizeLimit, bool deleteFromDb,
+        bool verifyAgainstR2, SpheneDbContext dbContext, CancellationToken ct)
     {
         if (sizeLimit <= 0)
         {
@@ -60,16 +64,30 @@ public class MainFileCleanupService : IHostedService
                 .OrderBy(f => f.LastAccessTimeUtc).ToList();
             var totalCacheSizeInBytes = allLocalFiles.Sum(s => s.Length);
             long cacheSizeLimitInBytes = (long)ByteSize.FromGibiBytes(sizeLimit).Bytes;
+            int skippedUnverified = 0;
             while (totalCacheSizeInBytes > cacheSizeLimitInBytes && allLocalFiles.Count != 0 && !ct.IsCancellationRequested)
             {
                 var oldestFile = allLocalFiles[0];
                 allLocalFiles.RemoveAt(0);
+                // row is kept with R2 as the durability layer: only evict the last
+                // local copy once the remote object is verified to exist
+                if (verifyAgainstR2
+                    && !await _r2Storage.ExistsAsync(oldestFile.Name.ToUpperInvariant(), oldestFile.Length, ct).ConfigureAwait(false))
+                {
+                    skippedUnverified++;
+                    continue;
+                }
                 totalCacheSizeInBytes -= oldestFile.Length;
                 _logger.LogDebug("Deleting {oldestFile} with size {size}MiB", oldestFile.FullName, ByteSize.FromBytes(oldestFile.Length).MebiBytes);
                 oldestFile.Delete();
                 FileCache f = new() { Hash = oldestFile.Name.ToUpperInvariant() };
                 if (deleteFromDb)
                     dbContext.Entry(f).State = EntityState.Deleted;
+            }
+
+            if (skippedUnverified > 0)
+            {
+                _logger.LogWarning("Kept {count} file(s) over the size limit: R2 copy could not be verified", skippedUnverified);
             }
 
             return allLocalFiles;
@@ -183,9 +201,9 @@ public class MainFileCleanupService : IHostedService
                     ct: linkedToken).ConfigureAwait(false);
 
                 _logger.LogDebug("File Cleanup Task cleaning up hot storage file beyond size limit");
-                var finalRemainingHotFiles = CleanUpFilesBeyondSizeLimit(remainingHotFiles, sizeLimit,
-                    deleteFromDb: !useColdStorage && !retainDbEntries, dbContext: dbContext,
-                    ct: linkedToken);
+                var finalRemainingHotFiles = await CleanUpFilesBeyondSizeLimit(remainingHotFiles, sizeLimit,
+                    deleteFromDb: !useColdStorage && !retainDbEntries, verifyAgainstR2: retainDbEntries && !useColdStorage, dbContext: dbContext,
+                    ct: linkedToken).ConfigureAwait(false);
 
                 if (useColdStorage)
                 {
@@ -202,9 +220,9 @@ public class MainFileCleanupService : IHostedService
                         deleteFromDb: true, retainDbEntries: retainDbEntries, dbContext: dbContext,
                         ct: linkedToken).ConfigureAwait(false);
                     _logger.LogDebug("File Cleanup Task cleaning up cold storage file beyond size limit");
-                    var finalRemainingColdFiles = CleanUpFilesBeyondSizeLimit(remainingColdFiles, coldStorageSize,
-                        deleteFromDb: !retainDbEntries, dbContext: dbContext,
-                        ct: linkedToken);
+                    var finalRemainingColdFiles = await CleanUpFilesBeyondSizeLimit(remainingColdFiles, coldStorageSize,
+                        deleteFromDb: !retainDbEntries, verifyAgainstR2: retainDbEntries, dbContext: dbContext,
+                        ct: linkedToken).ConfigureAwait(false);
                 }
             }
             catch (Exception e)
@@ -246,6 +264,7 @@ public class MainFileCleanupService : IHostedService
         SpheneDbContext dbContext, DateTime lastAccessCutoffTime, DateTime forcedDeletionCutoffTime, List<FileCache> allDbFiles, CancellationToken ct)
     {
         int fileCounter = 0;
+        int skippedUnverifiedR2 = 0;
         List<string> removedFileHashes = new();
         foreach (var fileCache in allDbFiles.Where(f => f.Uploaded))
         {
@@ -287,12 +306,22 @@ public class MainFileCleanupService : IHostedService
             // do actual deletion of file and remove also from db if needed
             if (deleteCurrentFile)
             {
-                if (file != null) file.Delete();
-
-                removedFileHashes.Add(fileCache.Hash);
-                if (!retainDbEntries)
+                // when retaining db rows R2 is the durability layer: only drop the
+                // last local copy if the remote object is verified to exist
+                if (file != null && retainDbEntries
+                    && !await _r2Storage.ExistsAsync(fileCache.Hash, fileCache.Size, ct).ConfigureAwait(false))
                 {
-                    dbContext.Files.Remove(fileCache);
+                    skippedUnverifiedR2++;
+                }
+                else
+                {
+                    if (file != null) file.Delete();
+
+                    removedFileHashes.Add(fileCache.Hash);
+                    if (!retainDbEntries)
+                    {
+                        dbContext.Files.Remove(fileCache);
+                    }
                 }
             }
 
@@ -309,6 +338,11 @@ public class MainFileCleanupService : IHostedService
             fileCounter++;
 
             ct.ThrowIfCancellationRequested();
+        }
+
+        if (skippedUnverifiedR2 > 0)
+        {
+            _logger.LogWarning("Kept {count} file(s) scheduled for deletion: R2 copy could not be verified", skippedUnverifiedR2);
         }
 
         return removedFileHashes;

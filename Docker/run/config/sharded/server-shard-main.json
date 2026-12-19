@@ -19,6 +19,12 @@
                     "Path": "<date:yyyy>/<date:MM>/<date:dd>/sphene-<date:HH>-<counter:0000>.log"
                 }
             ]
+        },
+        "Console": {
+            "FormatterOptions": {
+                "TimestampFormat": "yyyy-MM-dd HH:mm:ss.fff ",
+                "UseUtcTimestamp": true
+            }
         }
     },
     "Sphene": {},
