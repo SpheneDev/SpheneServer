@@ -278,6 +278,13 @@ public partial class SpheneHub
         }
         else
         {
+            // The icon label text is not transmitted for now - stripped here so
+            // no client can distribute it. The client-side option to enable the
+            // icon label is commented out as well (client:
+            // SupporterNameplateOptionBlock.DrawSupporterIconLabelOption). If the
+            // icon label feature is ever reactivated, both sides must be
+            // re-enabled together - the client option AND this strip.
+            style.IconLabelText = string.Empty;
             SupporterStyles[UserUID] = style;
         }
 
