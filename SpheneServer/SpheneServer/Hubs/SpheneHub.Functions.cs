@@ -293,6 +293,60 @@ public partial class SpheneHub
         }
     }
 
+    /// <summary>
+    /// Area-bound membership is presence-based: when the user's last connection drops,
+    /// the membership ends with it. Regular members are removed through the standard
+    /// leave pipeline so member notifications, allowance cleanup and pairing teardown
+    /// stay identical to a manual leave. Owner, moderator, pinned and assigned-staff
+    /// rows are role memberships rather than presence memberships and survive offline
+    /// periods - mirroring the exemptions of the client-side area auto-leave.
+    /// </summary>
+    private async Task RemoveUserFromAreaBoundSyncshellsOnOfflineAsync(string userUid)
+    {
+        System.Collections.Generic.List<GroupPair> areaMemberships;
+        try
+        {
+            areaMemberships = await DbContext.GroupPairs
+                .Where(p => p.GroupUserUID == userUid)
+                .Join(DbContext.AreaBoundSyncshells,
+                    p => p.GroupGID,
+                    a => a.GroupGID,
+                    (p, a) => p)
+                .ToListAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // A failure here must never take the remaining disconnect teardown
+            // (file cleanup, acknowledgment pruning) down with it.
+            _logger.LogCallWarning(SpheneHubLogger.Args("Area-bound offline removal query failed", userUid, ex.Message));
+            return;
+        }
+
+        foreach (var membership in areaMemberships)
+        {
+            try
+            {
+                if (membership.IsModerator || membership.IsPinned) continue;
+
+                var group = await DbContext.Groups.AsNoTracking()
+                    .SingleOrDefaultAsync(g => g.GID == membership.GroupGID).ConfigureAwait(false);
+                if (group == null) continue;
+                if (string.Equals(group.OwnerUID, userUid, StringComparison.Ordinal)) continue;
+
+                var isAssignedStaff = await DbContext.SyncshellCommunityStaffAssignments
+                    .AnyAsync(s => s.GroupGID == membership.GroupGID && s.UserUID == userUid).ConfigureAwait(false);
+                if (isAssignedStaff) continue;
+
+                _logger.LogInfo("removing offline user {uid} from area-bound syncshell {gid}", userUid, membership.GroupGID);
+                await UserLeaveGroup(new GroupDto(new GroupData(membership.GroupGID)), userUid).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCallWarning(SpheneHubLogger.Args("Area-bound offline removal failed", membership.GroupGID, ex.Message));
+            }
+        }
+    }
+
     private async Task UserLeaveGroup(GroupDto dto, string userUid)
     {
         _logger.LogCall(SpheneHubLogger.Args(dto));

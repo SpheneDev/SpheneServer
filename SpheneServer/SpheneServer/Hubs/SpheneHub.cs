@@ -368,6 +368,8 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
 
                 await SendOfflineToAllPairedUsers().ConfigureAwait(false);
 
+                await RemoveUserFromAreaBoundSyncshellsOnOfflineAsync(UserUID).ConfigureAwait(false);
+
                 DbContext.RemoveRange(DbContext.Files.Where(f => !f.Uploaded && f.UploaderUID == UserUID));
                 await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
