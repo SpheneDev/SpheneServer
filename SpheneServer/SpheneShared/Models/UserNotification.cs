@@ -4,11 +4,8 @@ using System.ComponentModel.DataAnnotations;
 namespace SpheneShared.Models;
 
 /// <summary>
-/// One durable inbox notification for a user. <see cref="ContentKind"/>/
-/// <see cref="ContentId"/> are the generic link target resolved by the
-/// client ("event", "post", "comment", "application"). <see cref="DedupeKey"/>
-/// optionally suppresses duplicate rows for the same logical event
-/// (e.g. being mentioned twice in one post edit).
+/// One durable inbox row. ContentKind/ContentId is the generic link target;
+/// <see cref="DedupeKey"/> suppresses duplicate rows for the same logical event.
 /// </summary>
 public class UserNotification
 {

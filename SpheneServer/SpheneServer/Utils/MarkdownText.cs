@@ -5,13 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace SpheneServer.Utils;
 
-/// <summary>
-/// Markdown → plain text for server-generated excerpts (feed snippets,
-/// notification snippets). The client renders bodies through Markdig; server
-/// snippets only ever appear as single-line previews, so a conservative
-/// strip is enough - emphasis markers, heading/list prefixes, Sphene inline
-/// tags, links and images are removed while their text content survives.
-/// </summary>
+/// <summary>Markdown to plain text for server excerpts (feed/notification snippets) - conservative strip; markup goes, text content survives.</summary>
 public static partial class MarkdownText
 {
     [GeneratedRegex(@"!\[[^\]]*\]\([^)]*\)")]
@@ -54,10 +48,8 @@ public static partial class MarkdownText
     }
 
     /// <summary>
-    /// Truncates plain text to a UTF-16 length without splitting a Unicode
-    /// text element. Server excerpts persist into durable notifications, so
-    /// cutting through a surrogate pair or emoji sequence here would make the
-    /// corruption permanent for every client rendering the row.
+    /// Truncates to a UTF-16 length without splitting a text element - excerpts persist into durable notifications,
+    /// so corruption would be permanent.
     /// </summary>
     public static string TruncateGraphemeSafe(string? text, int maxUtf16Length)
     {
@@ -84,9 +76,10 @@ public static partial class MarkdownText
         return end > 0 ? text[..end] : string.Empty;
     }
 
-    /// <summary>Markdown → plain text preserving line breaks. Comments are
-    /// stored through this so the persisted body carries no markup at all -
-    /// modified clients cannot smuggle formatting past the write path.</summary>
+    /// <summary>
+    /// Markdown to plain text preserving line breaks - comment bodies store no markup,
+    /// so modified clients cannot smuggle formatting past the write path.
+    /// </summary>
     public static string StripPreservingLines(string? markdown)
     {
         var text = StripInline(markdown);

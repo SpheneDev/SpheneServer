@@ -3,9 +3,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace SpheneShared.Models;
 
-/// <summary>One content report. Community-scoped reports (group_gid set)
-/// resolve via the shell moderation queue; blog reports (owner_uid set)
-/// resolve via the platform queue (User.IsModerator).</summary>
+/// <summary>One content report; community reports resolve via the shell queue, blog reports via the platform queue (User.IsModerator).</summary>
 public class CommunityReport
 {
     [Key]

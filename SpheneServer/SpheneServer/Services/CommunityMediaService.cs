@@ -6,24 +6,14 @@ using SpheneShared.Utils.Configuration;
 
 namespace SpheneServer.Services;
 
-/// <summary>
-/// Result of validating an inbound community image payload before it is
-/// persisted anywhere - either a base64 blob (current storage path) or a
-/// file-server media reference (target storage path).
-/// </summary>
+/// <summary>Validated inbound community image payload - base64 blob (current) or file-server media reference (target).</summary>
 public sealed record CommunityMediaValidation(
     bool IsValid, string? Error, long ByteSize, string? ContentType, string? MediaHash);
 
 /// <summary>
-/// Central validation/translation point for community media. Today every
-/// community image travels as base64 inside its DTO and is stored in a
-/// Postgres column - this service owns the limits and hashing so the
-/// Phase-2 switch to file-server storage only touches one place.
-///
-/// Binary storage itself is NOT reimplemented here: uploads/downloads go
-/// through the existing SpheneStaticFilesServer hash-addressed pipeline
-/// (<see cref="SpheneShared.Models.FileCache"/>, /files/upload/{hash}).
-/// See docs/COMMUNITY_PLATFORM_MEDIA.md for the migration strategy.
+/// Central validation/translation point for community media -
+/// owns limits and hashing so the file-server switch touches one place. Binary storage goes through the hash-addressed
+/// file pipeline; see docs/COMMUNITY_PLATFORM_MEDIA.md.
 /// </summary>
 public class CommunityMediaService
 {
@@ -48,11 +38,7 @@ public class CommunityMediaService
         _configuration = configuration;
     }
 
-    /// <summary>
-    /// Validates a base64 image payload as supplied by community upsert DTOs.
-    /// Does not persist - callers keep writing to their existing column
-    /// until the media-reference migration lands.
-    /// </summary>
+    /// <summary>Validates a base64 image payload from community upsert DTOs. Does not persist.</summary>
     public CommunityMediaValidation ValidateBase64Image(string? base64, string? contentType)
     {
         if (string.IsNullOrEmpty(base64))
@@ -74,11 +60,7 @@ public class CommunityMediaService
         return new(true, null, byteSize, contentType, hash);
     }
 
-    /// <summary>
-    /// Content hash for deduplication - the file server hashes the binary
-    /// payload for <c>FileCache.Hash</c>, so we decode base64 first; the two
-    /// schemes must produce identical hashes for the same image.
-    /// </summary>
+    /// <summary>Content hash for dedup - decode base64 first so both schemes produce identical hashes for the same image.</summary>
     public static string ComputeMediaHash(string base64)
     {
         try
@@ -101,11 +83,7 @@ public class CommunityMediaService
         => !string.IsNullOrEmpty(mediaHash) && mediaHash.Length == 40
             && mediaHash.All(Uri.IsHexDigit);
 
-    /// <summary>
-    /// Resolves a media hash to the file-server download URL - the dedicated
-    /// unguessable <c>/community/media/{hash}</c> route, or null when no CDN
-    /// base is configured.
-    /// </summary>
+    /// <summary>Resolves a media hash to the unguessable <c>/community/media/{hash}</c> download URL, or null without a CDN base.</summary>
     public Uri? ResolveMediaUrl(string mediaHash)
     {
         var cdn = _configuration.GetValue<Uri>(nameof(ServerConfiguration.CdnFullUrl));
@@ -113,10 +91,8 @@ public class CommunityMediaService
     }
 
     /// <summary>
-    /// Registers a hash in <c>community_media</c> - the binding record between
-    /// a content hash and the entities that reference it. Idempotent per hash:
-    /// the first writer wins; <c>RefCount</c> is recomputed by the GC scan,
-    /// not incremented here (see docs/COMMUNITY_PLATFORM_MEDIA.md).
+    /// Registers a hash in <c>community_media</c> (binding between content hash and referencing entities).
+    /// Idempotent per hash; <c>RefCount</c> is recomputed by GC scan.
     /// </summary>
     public async Task RecordMediaAsync(SpheneShared.Data.SpheneDbContext dbContext, string mediaHash,
         string uploaderUid, string? contentType, long? size)

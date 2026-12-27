@@ -1,11 +1,8 @@
 namespace SpheneShared.Utils;
 
 /// <summary>
-/// Shared Redis keys for online-presence tracking. The "UID:" keys carry the
-/// character ident per user with a short TTL refreshed by client heartbeats.
-/// The sorted set mirrors membership: each entry's score is its expiry
-/// timestamp (unix seconds), so readers prune + count in O(log n) instead of
-/// scanning the whole keyspace.
+/// Shared Redis keys for online presence. "UID:" keys carry character ident with heartbeat-refreshed TTL;
+/// the sorted set mirrors membership (score = expiry), so readers prune + count in O(log n).
 /// </summary>
 public static class OnlinePresence
 {

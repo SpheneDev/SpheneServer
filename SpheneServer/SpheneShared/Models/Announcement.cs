@@ -3,11 +3,9 @@ using System.ComponentModel.DataAnnotations;
 namespace SpheneShared.Models;
 
 /// <summary>
-/// A persisted, staff-authored announcement shown on the client's news page
-/// and served to external consumers (website, Discord bot) via the public
-/// REST surface. <see cref="Body"/> is the canonical CommonMark-subset
-/// markdown; the hero image lives in <see cref="BannerImageUrl"/>, never
-/// inline. Drafts stay staff-only until published; deletes are soft.
+/// Persisted staff-authored announcement for the client news page and public REST.
+/// <see cref="Body"/> is CommonMark-subset markdown; hero image in <see cref="BannerImageUrl"/>. Drafts stay staff-only;
+/// deletes are soft.
 /// </summary>
 public class Announcement
 {

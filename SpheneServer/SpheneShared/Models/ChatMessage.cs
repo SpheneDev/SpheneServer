@@ -21,9 +21,10 @@ public class ChatMessage
     public DateTime? DeliveredAt { get; set; }
     public DateTime? ReadAt { get; set; }
 
-    /// <summary>0 = plaintext, 1 = sealed at send time, 2 = legacy plaintext
-    /// re-sealed by a participant after the fact (Kind mirrors
-    /// API.Data.Enum.ChatMessageKind).</summary>
+    /// <summary>
+    /// 0 = plaintext, 1 = sealed at send time,
+    /// 2 = legacy plaintext re-sealed by a participant after the fact (Kind mirrors API.Data.Enum.ChatMessageKind).
+    /// </summary>
     public byte Kind { get; set; }
 
     /// <summary>Migration audit fields - the migrator is a chat participant,

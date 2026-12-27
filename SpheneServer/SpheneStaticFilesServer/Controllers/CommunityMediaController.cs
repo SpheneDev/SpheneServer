@@ -13,19 +13,18 @@ using SpheneStaticFilesServer.Utils;
 namespace SpheneStaticFilesServer.Controllers;
 
 /// <summary>
-/// Community media download route - serves hash-addressed images referenced
-/// by community content (gallery, events, banners). The 40-char hash is the
-/// capability: unguessable, content-addressed and immutable, so anonymous
-/// access is safe while the URL still keeps images off the public web.
+/// Community media download - hash-addressed images for gallery/events/banners. The 40-char hash is the capability:
+/// unguessable, content-addressed, immutable; anonymous access is safe.
 /// </summary>
 [Route("community/media")]
 [AllowAnonymous]
 public class CommunityMediaController : ControllerBase
 {
     private const long MaxMediaBytes = 4 * 1024 * 1024;
-    /// <summary>Upper bound for the awaited durable-storage copy on upload.
-    /// Keeps a degraded R2 from stalling the request while still making the
-    /// common case synchronous (durable before the change push fans out).</summary>
+    /// <summary>
+    /// Upper bound for awaiting the durable R2 copy on upload -
+    /// keeps a degraded R2 from stalling while the common case stays synchronous.
+    /// </summary>
     private static readonly TimeSpan R2UploadTimeout = TimeSpan.FromSeconds(15);
 
     private readonly CachedFileProvider _cachedFileProvider;
@@ -85,12 +84,9 @@ public class CommunityMediaController : ControllerBase
     }
 
     /// <summary>
-    /// Community media upload - raw image bytes under the media hash. Unlike
-    /// <c>/files/upload/{hash}</c> (LZ4-wrapped, SHA-1 file hash) this route
-    /// stores the payload verbatim under the SHA-256 media digest produced by
-    /// <c>CommunityMediaService.ComputeMediaHash</c>, so the GET above can
-    /// stream it without a decompress step. Auth via the fallback policy;
-    /// <see cref="AllowAnonymousAttribute"/> on the class is overridden here.
+    /// Community media upload -
+    /// raw bytes under the SHA-256 media digest from <c>CommunityMediaService.ComputeMediaHash</c> (unlike /files/upload
+    /// which stores LZ4-wrapped under SHA-1), so GET streams without decompression.
     /// </summary>
     [HttpPost("{hash}")]
     [Authorize]
@@ -174,12 +170,10 @@ public class CommunityMediaController : ControllerBase
 
         await dbContext.SaveChangesAsync(requestAborted).ConfigureAwait(false);
 
-        // Await the durable copy before acknowledging: the community-changed
-        // push reaches viewers within ms, and a GET hitting a node without the
-        // local file 404s while a background R2 PUT is still in flight - the
-        // client then negative-caches the hash and shows nothing for minutes.
-        // Bounded so a degraded R2 can't park the request; a failed copy
-        // degrades to local-only, same as deployments without R2.
+        // Await the durable copy before acknowledging:
+        // the community-changed push reaches viewers within ms, and a GET hitting a node without the file 404s while a background R2 PUT is in flight -
+        // the client then negative-caches the hash.
+        // Bounded so a degraded R2 can't park the request.A failed copy degrades to local-only.
         if (_r2Storage.IsEnabled())
         {
             try

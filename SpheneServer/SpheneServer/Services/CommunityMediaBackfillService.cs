@@ -9,15 +9,8 @@ using SpheneShared.Utils.Configuration;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Lazy, resumable base64→file-server media migration. Scans the media-carrying
-/// entities for rows with <c>*Base64 != null</c> and <c>*MediaHash == null</c>,
-/// hashes the payload, uploads it to the static file server, records the
-/// <c>community_media</c> row and stamps the hash - the base64 column stays
-/// filled so nothing breaks mid-migration (dual-write safety).
-///
-/// Batch-bounded and idempotent: a row already carrying a hash is skipped, so
-/// restarts resume where the previous run stopped. Disabled unless
-/// <see cref="ServerConfiguration.CommunityMediaBackfillEnabled"/> is set.
+/// Lazy resumable base64 -> file-server media migration: hash, upload, stamp the media hash, keep base64 for dual-write
+/// safety. Batch-bounded, idempotent; gated by <see cref="ServerConfiguration.CommunityMediaBackfillEnabled"/>.
 /// </summary>
 public sealed class CommunityMediaBackfillService : BackgroundService
 {

@@ -61,19 +61,19 @@ public class SyncshellWelcomePage
     /// publish modes + direct-publish bit mask. Null → safe defaults.</summary>
     public string? PublishingPolicyJson { get; set; }
 
-    /// <summary>Serialized <c>EventDestinationDto</c> - the shell's permanent
-    /// community location snapshot. Kept when unpublished so staff can
-    /// re-publish the same address; only shown to non-staff while
-    /// <see cref="DestinationPublished"/> is set.</summary>
+    /// <summary>
+    /// Serialized EventDestinationDto - the shell's permanent location snapshot, kept when unpublished;
+    /// non-staff see it only while <see cref="DestinationPublished"/>.
+    /// </summary>
     public string? DestinationJson { get; set; }
 
     /// <summary>Explicit publication flag - an address never becomes public
     /// on its own; requires a deliberate publish action.</summary>
     public bool DestinationPublished { get; set; } = false;
 
-    // Media references - hash-addressed file-server media replacing base64
-    // (dual-read: hash preferred while it exists, base64 column is the fallback).
-    // The DTO's "Banner" slot maps onto WelcomeImageBase64 - one media slot.
+    // Media references -
+    // hash-addressed file-server media replacing base64 (hash preferred while it exists, base64 column is the fallback). The
+    // DTO's "Banner" slot maps onto WelcomeImageBase64.
     [MaxLength(40)]
     public string? WelcomeMediaHash { get; set; }
     [MaxLength(40)]

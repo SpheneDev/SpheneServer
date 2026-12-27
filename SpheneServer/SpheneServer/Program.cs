@@ -30,7 +30,6 @@ public class Program
                 context.Database.SetCommandTimeout(TimeSpan.FromSeconds(30));
                 context.SaveChanges();
 
-                // clean up residuals
                 var looseFiles = context.Files.Where(f => f.Uploaded == false);
                 var unfinishedRegistrations = context.LodeStoneAuth.Where(c => c.StartedAt != null);
                 context.RemoveRange(unfinishedRegistrations);
@@ -67,16 +66,11 @@ public class Program
     private static readonly string[] RowFxOrder =
         ["Glow", "Sheen", "Pulse", "Sweep", "Lift", "EdgeBar", "Tint", "Sparkle", "Wave"];
 
-    /// <summary>
-    /// One-time data migration: every stored profile theme must carry the
-    /// Pulse+Glow list-row baseline. Themes without the bits get the flag
-    /// keys rewritten in place; unparseable or non-object themes are left
-    /// alone (clients fall back to defaults that already include them).
-    /// </summary>
+    /// <summary>One-time migration: rewrites stored profile themes missing the Pulse+Glow list-row baseline; unparseable themes are left alone.</summary>
     private static void MigrateProfileThemeRowFx(SpheneDbContext context, ILogger logger)
     {
-        // Read untracked so the once-per-boot scan does not hydrate every profile
-        // into the change tracker; only rows needing the baseline get written.
+        // Read untracked so the once-per-boot scan does not hydrate every profile into the change tracker. Only rows needing the
+        // baseline get written.
         var patches = new List<(string UserUID, string Theme)>();
         foreach (var profile in context.UserProfileData.AsNoTracking().Select(p => new { p.UserUID, p.ProfileTheme }))
         {
@@ -152,7 +146,7 @@ public class Program
         if (!hadGlow) names.Add("Glow");
         if (!hadPulse) names.Add("Pulse");
 
-        // emit in enum order; names a newer client invented sort last
+        // emit in enum order. Names a newer client invented sort last
         var ordered = names
             .OrderBy(n => Array.IndexOf(RowFxOrder, n) is var i && i >= 0 ? i : RowFxOrder.Length)
             .ToList();

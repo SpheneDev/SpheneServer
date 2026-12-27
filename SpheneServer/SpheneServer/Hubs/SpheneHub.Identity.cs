@@ -131,10 +131,7 @@ public partial class SpheneHub
         await PushIdentityUpdateToPairedUsersAsync(user).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Resolves a user-supplied identifier (UID or alias, case-insensitive) to the real UID.
-    /// Returns null when no matching user exists.
-    /// </summary>
+    /// <summary>Resolves a user-supplied identifier (UID or alias, case-insensitive) to the real UID. Returns null when no matching user exists.</summary>
     private async Task<string?> ResolveUidOrAliasAsync(string? uidOrAlias)
     {
         var trimmed = uidOrAlias?.Trim().TrimStart('@');

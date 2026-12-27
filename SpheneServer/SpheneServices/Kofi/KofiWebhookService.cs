@@ -23,9 +23,7 @@ public sealed class KofiWebhookService
     }
 
     /// <summary>
-    /// Processes a Ko-fi webhook payload. Ko-fi is used for plain donations only -
-    /// supporter perks are granted exclusively through Patreon's Discord integration,
-    /// so this service just logs the incoming payment to the admin channel.
+    /// <summary>Processes a Ko-fi webhook payload - donations only (perks come via Patreon/Discord); logs the payment to the admin channel.</summary>
     /// </summary>
     /// <param name="rawData">The raw JSON string from the Ko-fi webhook "data" field.</param>
     /// <returns>True if the webhook was processed successfully, false otherwise.</returns>

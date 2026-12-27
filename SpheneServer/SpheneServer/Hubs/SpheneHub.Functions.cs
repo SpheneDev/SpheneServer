@@ -41,8 +41,8 @@ public partial class SpheneHub
             DbContext.Remove(userProfileData);
         }
 
-        // Wait briefly for uploaded files to be removed by the file service; bound the
-        // wait so a stuck file row cannot hang the hub call past the 30s filter timeout.
+        // Wait briefly for uploaded files to be removed by the file service. Bound the wait so a stuck file row cannot hang the
+        // hub call past the 30s filter timeout.
         for (var attempt = 0; attempt < 20; attempt++)
         {
             if (!await DbContext.Files.AnyAsync(f => f.Uploader == user).ConfigureAwait(false)) break;
@@ -224,8 +224,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Combined capability bits from the caller's staff-role assignments in
-    /// <paramref name="gid"/> - a member may hold several jobs, their flags union.
+    /// Combined capability bits from the caller's staff-role assignments in <paramref name="gid"/> -
+    /// a member may hold several jobs, their flags union.
     /// </summary>
     private async Task<long> GetStaffPermissionBits(string gid, string uid)
     {
@@ -243,9 +243,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Moderator/owner gate OR an assigned staff role granting
-    /// <paramref name="required"/> - this is how an owner delegates single
-    /// community duties (events, news, gallery, page) without moderation powers.
+    /// Moderator/owner gate OR an assigned staff role granting <paramref name="required"/> -
+    /// how an owner delegates single duties without moderation powers.
     /// </summary>
     private async Task<bool> HasCommunityRights(string gid, SyncshellStaffPermission required)
     {
@@ -294,12 +293,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Area-bound membership is presence-based: when the user's last connection drops,
-    /// the membership ends with it. Regular members are removed through the standard
-    /// leave pipeline so member notifications, allowance cleanup and pairing teardown
-    /// stay identical to a manual leave. Owner, moderator, pinned and assigned-staff
-    /// rows are role memberships rather than presence memberships and survive offline
-    /// periods - mirroring the exemptions of the client-side area auto-leave.
+    /// Area-bound membership is presence-based:
+    /// the last connection drop ends it via the standard leave pipeline. Owner/moderator/pinned/staff rows are role
+    /// memberships and survive offline - mirroring the client-side auto-leave exemptions.
     /// </summary>
     private async Task RemoveUserFromAreaBoundSyncshellsOnOfflineAsync(string userUid)
     {

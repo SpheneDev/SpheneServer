@@ -3,9 +3,8 @@ using System.ComponentModel.DataAnnotations;
 namespace SpheneShared.Models;
 
 /// <summary>
-/// Public E2EE identity of one client installation (device). The account owns
-/// the key set; private keys never leave the devices. Revoked keys stay for
-/// audit/history verification but cannot be addressed by new messages.
+/// Public E2EE identity of one client installation; private keys never leave devices.
+/// Revoked keys stay for audit but cannot be addressed.
 /// </summary>
 public class ChatDeviceKey
 {

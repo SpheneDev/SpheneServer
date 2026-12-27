@@ -100,9 +100,8 @@ public class SyncshellCommunityEvent : ICommentThreadHost
 }
 
 /// <summary>
-/// RSVP row per (event, user). <see cref="WaitlistPosition"/> is a monotonic
-/// ticket - promotion picks the minimum, so ordering stays deterministic FIFO
-/// even after removals.
+/// RSVP row per (event, user). <see cref="WaitlistPosition"/> is a monotonic ticket - promotion picks the minimum,
+/// FIFO stable across removals.
 /// </summary>
 public class SyncshellCommunityEventParticipant
 {
@@ -127,10 +126,7 @@ public class SyncshellCommunityEventParticipant
     public DateTime? PromotedAt { get; set; }
 }
 
-/// <summary>
-/// Per-occurrence exception of a recurring series - cancelled instance or
-/// field overrides; null fields inherit from the series.
-/// </summary>
+/// <summary>Per-occurrence exception of a recurring series - cancelled instance or field overrides; null fields inherit from the series.</summary>
 public class SyncshellCommunityEventException
 {
     public long EventId { get; set; }
@@ -150,9 +146,7 @@ public class SyncshellCommunityEventException
     [MaxLength(4000)]
     public string? Description { get; set; }
 
-    /// <summary>Occurrence destination override - serialized
-    /// <see cref="Sphene.API.Dto.Group.EventDestinationDto"/>; null inherits the
-    /// series, Kind None explicitly clears it for this date.</summary>
+    /// <summary>Occurrence destination override - serialized EventDestinationDto; null inherits, Kind None clears for this date.</summary>
     public string? DestinationJson { get; set; }
 
     public DateTime UpdatedAt { get; set; }

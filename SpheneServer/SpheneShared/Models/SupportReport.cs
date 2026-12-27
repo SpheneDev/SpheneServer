@@ -5,11 +5,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace SpheneShared.Models;
 
-/// <summary>
-/// One opaque, client-side privacy-redacted diagnostic package. ReporterUID is
-/// retained only for abuse control/rate limiting and moderator accountability;
-/// it is never exposed in the report DTOs returned to staff clients.
-/// </summary>
+/// <summary>One opaque pre-redacted diagnostics package. ReporterUID is kept only for abuse control and is never exposed in report DTOs.</summary>
 public class SupportReport
 {
     [Key]

@@ -8,11 +8,7 @@ using SpheneShared.Models;
 
 namespace SpheneServer.Hubs;
 
-/// <summary>
-/// Membership & join-policy domain - application workflow, staff review and
-/// the per-shell join policy. Kept out of <c>SpheneHub.Groups.cs</c> per the
-/// modularization rule for new hub domains.
-/// </summary>
+/// <summary>Membership & join-policy domain - application workflow, staff review, per-shell join policy.</summary>
 public partial class SpheneHub
 {
     private const int ApplicationMessageMaxLength = 500;
@@ -51,9 +47,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Submits (or resubmits) a membership application. Idempotent - an
-    /// already-pending row just updates the message; a decided row is reset
-    /// to Pending so the applicant can re-apply. One row per (group, user).
+    /// Submits or resubmits a membership application. Idempotent: pending rows update the message,
+    /// decided rows reset to Pending. One row per (group, user).
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupApplyForMembership(GroupApplyMembershipDto dto)
@@ -189,11 +184,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Approves or rejects a pending application. Approval runs the shared
-    /// member-creation path (<see cref="CompleteGroupJoinAsync"/>) inside a
-    /// transaction with a fresh eligibility check - banned users are
-    /// auto-rejected, existing members become Approved without a duplicate
-    /// pair, and capacity failures leave the row Pending.
+    /// Approves or rejects a pending application via the shared member-creation path (<see cref="CompleteGroupJoinAsync"/>)
+    /// in a transaction; banned users auto-reject, existing members become Approved without a duplicate pair,
+    /// capacity failures stay Pending.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<MembershipApplicationDto?> GroupDecideMembershipApplication(GroupMembershipDecisionDto dto)
@@ -272,7 +265,7 @@ public partial class SpheneHub
         var applicantIdent = await GetUserIdent(applicantUid).ConfigureAwait(false);
 
         // Transactional approval - the pair insert + decision commit together.
-        // InMemory (tests) has no transactions; relational stores get one.
+        // InMemory (tests) has no transactions. Relational stores get one.
         if (DbContext.Database.IsRelational())
         {
             await using var tx = await DbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
@@ -306,10 +299,7 @@ public partial class SpheneHub
         return MapApplication(application);
     }
 
-    /// <summary>
-    /// Everyone who may review applications for a shell: owner + moderators +
-    /// staff assigned to a role carrying <see cref="SyncshellStaffPermission.ManageMembership"/>.
-    /// </summary>
+    /// <summary>Everyone who may review applications: owner + moderators + staff with <see cref="SyncshellStaffPermission.ManageMembership"/>.</summary>
     private async Task<List<string>> GetMembershipManagerUids(string gid)
     {
         var uids = new HashSet<string>(StringComparer.Ordinal);

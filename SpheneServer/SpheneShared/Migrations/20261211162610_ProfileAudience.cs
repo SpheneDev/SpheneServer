@@ -10,9 +10,8 @@ namespace SpheneShared.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // Existing rows keep the historic opt-in meaning "everything not
-            // hidden is public" - restricting to friends-only per section is
-            // a deliberate owner action in the new audience editor.
+            // Existing rows keep the historic opt-in meaning "everything not hidden is public" -
+            // restricting to friends-only per section is a deliberate owner action in the new audience editor.
             migrationBuilder.AddColumn<int>(
                 name: "profile_audience",
                 table: "user_profile_data",

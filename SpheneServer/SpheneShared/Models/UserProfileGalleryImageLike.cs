@@ -3,10 +3,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace SpheneShared.Models;
 
-/// <summary>
-/// One like on a profile gallery photo - composite key (ImageId, LikerUID)
-/// keeps every viewer at exactly one like per photo.
-/// </summary>
+/// <summary>One like on a profile gallery photo - composite key (ImageId, LikerUID) keeps every viewer at exactly one like per photo.</summary>
 public class UserProfileGalleryImageLike
 {
     public long ImageId { get; set; }

@@ -6,11 +6,7 @@ namespace SpheneServer.Hubs;
 
 public partial class SpheneHub
 {
-    /// <summary>
-    /// Pure relay for live emote/pose state snapshots. The state is ephemeral -
-    /// nothing is persisted. Recipients are validated against paired unpaused users
-    /// exactly like the legacy BypassEmote fast path.
-    /// </summary>
+    /// <summary>Pure relay for live emote/pose snapshots - nothing persisted; recipients validated like the BypassEmote fast path.</summary>
     [Authorize(Policy = "Identified")]
     public async Task EmoteStateUpdate(EmoteStateUpdateDto updateDto)
     {

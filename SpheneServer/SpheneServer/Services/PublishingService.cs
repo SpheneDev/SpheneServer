@@ -7,19 +7,9 @@ using SpheneShared.Models;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Central publishing state machine for community content. Owns:
-/// <list type="bullet">
-///   <item>the <see cref="ContentPublishStatus"/> transition matrix - who may
-///   move an item between which states,</item>
-///   <item>per-shell <see cref="SyncshellPublishMode"/> resolution - which
-///   write intents a caller may execute under the community's policy,</item>
-///   <item>scheduled-publish materialization (Scheduled+due → live) and the
-///   legacy IsDraft mirror.</item>
-/// </list>
-/// Hub methods call <see cref="ResolveWrite"/> BEFORE applying an upsert and
-/// <see cref="ApplyStatus"/> to stamp the result - a DTO never carries an
-/// authoritative status, so members cannot bypass the review queue by
-/// crafting a status themselves.
+/// Central publishing state machine: the <see cref="ContentPublishStatus"/> transition matrix,
+/// per-shell <see cref="SyncshellPublishMode"/> resolution, scheduled materialization, legacy IsDraft mirror.
+/// A DTO never carries authoritative status - hubs call <see cref="ResolveWrite"/> + <see cref="ApplyStatus"/>.
 /// </summary>
 public sealed class PublishingService
 {
@@ -60,14 +50,11 @@ public sealed class PublishingService
         ContentPublishStatus EffectiveStatus,
         string? DenialReason = null);
 
-    // ------------------------------------------------------------------
     //  Status helpers
-    // ------------------------------------------------------------------
 
     /// <summary>
-    /// Public-read visibility: published, or scheduled-and-due. Mirrors the
-    /// legacy <c>!IsDraft</c> filters while <see cref="ContentPublishStatus"/>
-    /// becomes the source of truth.
+    /// Public-read visibility: published or scheduled-and-due;
+    /// mirrors legacy <c>!IsDraft</c> while <see cref="ContentPublishStatus"/> becomes authoritative.
     /// </summary>
     public static bool IsVisible(int status, DateTime? scheduledForUtc, DateTime utcNow)
         => status == (int)ContentPublishStatus.Published
@@ -78,10 +65,7 @@ public sealed class PublishingService
     public static bool IsVisible(ContentPublishStatus status, DateTime? scheduledForUtc, DateTime utcNow)
         => IsVisible((int)status, scheduledForUtc, utcNow);
 
-    /// <summary>
-    /// Materializes a due scheduled publish into Published - call before
-    /// reading status-sensitive surfaces or writing the row.
-    /// </summary>
+    /// <summary>Materializes a due scheduled publish into Published - call before reading status-sensitive surfaces or writing the row.</summary>
     /// <returns>True when the status flipped.</returns>
     public static bool MaterializeSchedule(ref int status, DateTime? scheduledForUtc, DateTime utcNow)
     {
@@ -94,11 +78,7 @@ public sealed class PublishingService
         return false;
     }
 
-    /// <summary>
-    /// Stamps status + the legacy IsDraft mirror + PublishedAt on a news post.
-    /// PublishedAt only moves when the post becomes (or stays) visible -
-    /// scheduling stamps the scheduled instant so sort order stays sane.
-    /// </summary>
+    /// <summary>Stamps status + IsDraft mirror + PublishedAt on a news post; PublishedAt only moves when the post becomes/stays visible.</summary>
     public void ApplyNewsStatus(SyncshellCommunityNewsPost post, ContentPublishStatus status, DateTime utcNow)
     {
         var wasVisible = IsVisible(post.Status, post.ScheduledForUtc, utcNow);
@@ -118,8 +98,8 @@ public sealed class PublishingService
     }
 
     /// <summary>
-    /// Legal author-driven transitions (the writer, not a moderator).
-    /// Authors may save drafts, submit/retract for review, and revive rejects.
+    /// Legal author-driven transitions (the writer, not a moderator). Authors may save drafts, submit/retract for review,
+    /// and revive rejects.
     /// </summary>
     public static bool AuthorCanTransition(ContentPublishStatus from, ContentPublishStatus to) => to switch
     {
@@ -131,9 +111,7 @@ public sealed class PublishingService
         _ => false, // authors never publish/schedule/archive directly through this path
     };
 
-    /// <summary>
-    /// Legal moderator-driven transitions - superset of the author's.
-    /// </summary>
+    /// <summary>Legal moderator-driven transitions - superset of the author's.</summary>
     public static bool ModeratorCanTransition(ContentPublishStatus from, ContentPublishStatus to) => to switch
     {
         ContentPublishStatus.Draft => from is not ContentPublishStatus.Published,
@@ -150,9 +128,7 @@ public sealed class PublishingService
         _ => false,
     };
 
-    // ------------------------------------------------------------------
     //  Policy loading
-    // ------------------------------------------------------------------
 
     /// <summary>Deserialize the welcome-page policy; unknown/broken JSON → safe defaults.</summary>
     public static SyncshellPublishingPolicy ParsePolicy(string? json)
@@ -192,14 +168,11 @@ public sealed class PublishingService
             _ => SyncshellPublishMode.ApprovalRequired,
         };
 
-    // ------------------------------------------------------------------
     //  Write-path resolution
-    // ------------------------------------------------------------------
 
     /// <summary>
-    /// Resolves a member/community write under the shell policy.
-    /// <paramref name="requestedIntent"/> is the client-requested
-    /// <see cref="ContentPublishStatus"/> (Published by default).
+    /// Resolves a member/community write under the shell policy;
+    /// <paramref name="requestedIntent"/> is the requested <see cref="ContentPublishStatus"/> (Published default).
     /// </summary>
     public WriteResolution ResolveWrite(
         SyncshellPublishingPolicy policy, string contentKind,

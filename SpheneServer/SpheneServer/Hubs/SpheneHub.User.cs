@@ -278,12 +278,9 @@ public partial class SpheneHub
         }
         else
         {
-            // The icon label text is not transmitted for now - stripped here so
-            // no client can distribute it. The client-side option to enable the
-            // icon label is commented out as well (client:
-            // SupporterNameplateOptionBlock.DrawSupporterIconLabelOption). If the
-            // icon label feature is ever reactivated, both sides must be
-            // re-enabled together - the client option AND this strip.
+            // The icon label text is not transmitted for now -
+            // stripped here so no client can distribute it (the client-side option is disabled too; if the feature is ever
+            // reactivated, both sides must be re-enabled together).
             style.IconLabelText = string.Empty;
             SupporterStyles[UserUID] = style;
         }
@@ -460,10 +457,8 @@ public partial class SpheneHub
 
         if (!allUserPairs.Contains(requestedUid, StringComparer.Ordinal) && !string.Equals(requestedUid, UserUID, StringComparison.Ordinal))
         {
-            // Strangers get the Everyone-tier projection of an opted-in
-            // public profile - same masking the public page applies, so
-            // feed rows and comments resolve real avatars/names/bios.
-            // Anything else stays indistinguishable from a paused profile.
+            // Strangers get the Everyone-tier projection of an opted-in public profile -
+            // same masking the public page applies. Anything else stays indistinguishable from a paused profile.
             var publicData = await LoadPublicTargetAsync(requestedUid).ConfigureAwait(false);
             if (publicData == null)
             {
@@ -510,8 +505,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Lazily fetched profile extras (gallery + blog) - kept off the hot
-    /// <see cref="UserGetProfile"/> path so pair-list profile pulls stay light.
+    /// Lazily fetched profile extras (gallery + blog) -
+    /// kept off the hot <see cref="UserGetProfile"/> path so pair-list profile pulls stay light.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<UserProfileExtrasDto> UserGetProfileExtras(UserDto user)
@@ -568,9 +563,8 @@ public partial class SpheneHub
         List<UserProfileBlogPostDto>? blog = null;
         if (show(ProfileVisibility.HideBlog))
         {
-            // Status + scope gate: self sees everything; readers get published
-            // (or due-scheduled) posts within the visibility scope they qualify
-            // for - Public for all, Pairs for paired users only.
+            // Status + scope gate:
+            // self sees everything. Readers get published (or due-scheduled) posts within the scope they qualify for.
             var paired = allUserPairs.Contains(requestedUid, StringComparer.Ordinal);
             var posts = await DbContext.UserProfileBlogPosts
                 .Where(b => b.UserUID == requestedUid)
@@ -688,8 +682,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Toggles the caller's like on a profile photo - allowed for the owner
-    /// and paired users, mirroring <see cref="UserGetProfileExtras"/> gating.
+    /// Toggles the caller's like on a profile photo - allowed for the owner and paired users,
+    /// mirroring <see cref="UserGetProfileExtras"/> gating.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<UserProfileGalleryImageLikeResultDto?> UserToggleProfileGalleryImageLike(
@@ -813,10 +807,7 @@ public partial class SpheneHub
             entity.ViewCount);
     }
 
-    /// <summary>Marks one Chronicle as seen by the caller - deduplicated per
-    /// (post, viewer) in user_profile_blog_post_views so repeat opens never
-    /// inflate the count; the owner's own reads and posts outside the
-    /// caller's visibility scope never count.</summary>
+    /// <summary>Marks a Chronicle as seen by the caller - deduplicated per (post, viewer); owner reads and out-of-scope posts never count.</summary>
     [Authorize(Policy = "Identified")]
     public async Task UserMarkBlogPostViewed(long postId)
     {
@@ -1017,7 +1008,6 @@ public partial class SpheneHub
             // Keep legacy mapping for backward compatibility (will be removed later)
             _acknowledgmentSenders.AddOrUpdate(dataHash, new LegacyAckSender(UserUID, DateTime.UtcNow), (key, oldValue) => new LegacyAckSender(UserUID, DateTime.UtcNow));
             
-            // Log session-based acknowledgment info
             _logger.LogCall(SpheneHubLogger.Args("Hash:", ShortLogToken(dataHash), "SessionId:", ShortLogToken(sessionId), "Recipients:", recipientUids.Count));
         }
         
@@ -1086,7 +1076,6 @@ public partial class SpheneHub
 
         var acknowledgedAt = acknowledgmentDto.AcknowledgedAt == default ? DateTime.UtcNow : acknowledgmentDto.AcknowledgedAt;
 
-        // Handle new session-based acknowledgments
         if (!string.IsNullOrEmpty(normalizedSessionId))
         {
             if (_batchAcknowledgmentTracker.TryAcknowledge(normalizedSessionId, UserUID, out var session))
@@ -1111,7 +1100,6 @@ public partial class SpheneHub
                 var forwardedViaV2 = await SendAcknowledgmentToSenderAsync(session.SenderUid, forwardedAcknowledgment).ConfigureAwait(false);
                 LogAcknowledgmentStat(true, forwardedViaV2 ? "session_v2" : "session", "forwarded", forwardedHash, normalizedSessionId, acknowledgmentDto.Success, session.SenderUid);
                 
-                // Log individual acknowledgment
                 _logger.LogCall(SpheneHubLogger.Args("SessionAck - User:", UserUID, "SessionId:", ShortLogToken(normalizedSessionId), "Remaining:", session.PendingRecipients.Count));
                 
                 // Check if all recipients have acknowledged
@@ -1295,10 +1283,9 @@ public partial class SpheneHub
             return;
         }
 
-        // Ensure there is a pair relationship - either a direct client pair or a shared
-        // syncshell group. Without the group check, reports between users who are only
-        // paired through a syncshell would be silently dropped, making the mutual
-        // visibility handshake impossible for the most common pairing type.
+        // Ensure there is a pair relationship -
+        // a direct client pair or a shared syncshell group. Without the group check, reports between syncshell-only pairs would
+        // be silently dropped.
         var pairExists = await DbContext.ClientPairs.AsNoTracking()
             .AnyAsync(p => (p.UserUID == dto.Reporter.UID && p.OtherUserUID == dto.Target.UID) ||
                            (p.UserUID == dto.Target.UID && p.OtherUserUID == dto.Reporter.UID))
@@ -1359,9 +1346,8 @@ public partial class SpheneHub
         DbContext.ClientPairs.Remove(callerPair);
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        // Diagnose: the reverse direction (they still pair us) survives this
-        // call by design and is what resurfaces on the caller's list as an
-        // inbound one-sided pair on the next login.
+        // The reverse direction (they still pair us) survives this call by design and resurfaces on the caller's list as an
+        // inbound one-sided pair on next login.
         var reverseRemains = await DbContext.ClientPairs.AsNoTracking()
             .AnyAsync(p => p.UserUID == dto.User.UID && p.OtherUserUID == UserUID)
             .ConfigureAwait(false);
@@ -1518,9 +1504,8 @@ public partial class SpheneHub
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
         var allPairedUsers = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
-        // Public-profile followers get the same invalidation push - an open
-        // public view or a warm following feed drops its cache entry on
-        // visibility/sharing changes just like paired viewers do.
+        // Public-profile followers get the same invalidation push -
+        // an open public view or warm following feed drops its cache entry on visibility/sharing changes.
         var followers = await DbContext.UserFollows.AsNoTracking()
             .Where(f => f.TargetUID == UserUID).Select(f => f.FollowerUID)
             .ToListAsync().ConfigureAwait(false);

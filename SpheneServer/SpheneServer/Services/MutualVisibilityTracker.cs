@@ -32,10 +32,8 @@ public sealed class MutualVisibilityTracker
     /// <param name="now">Current UTC timestamp.</param>
     /// <returns>Update result containing the DTO to broadcast (if the mutual state changed) and the recipients.</returns>
     /// <summary>
-    /// How long a positive visibility report remains valid without being reaffirmed.
-    /// Clients in continuous visual contact send keepalive reports; when those stop for
-    /// longer than this window (crash, silent despawn, missed transition), the positive
-    /// state must no longer count or mutual visibility would stick forever.
+    /// How long a positive visibility report stays valid without reaffirmation -
+    /// after this window the positive state no longer counts or mutual visibility would stick forever.
     /// </summary>
     private static readonly TimeSpan VisibilityReportTtl = TimeSpan.FromSeconds(90);
 

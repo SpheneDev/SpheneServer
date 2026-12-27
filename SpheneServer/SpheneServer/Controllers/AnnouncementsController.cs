@@ -6,11 +6,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace SpheneServer.Controllers;
 
 /// <summary>
-/// REST surface for announcements · writes share the hub's
-/// <see cref="AnnouncementWriter"/> so validation and client broadcasts are
-/// identical whether an article was authored in-game or by an internal tool.
-/// The anonymous GET feeds public consumers (website listing); writes require
-/// the "Internal" policy claim like <c>/msgc</c>.
+/// REST surface for announcements;
+/// writes share the hub's <see cref="AnnouncementWriter"/> so validation and broadcasts stay identical.
+/// Anonymous GET for public consumers; writes need the "Internal" policy claim.
 /// </summary>
 [Route("/announcements")]
 public class AnnouncementsController : Controller

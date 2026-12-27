@@ -10,11 +10,9 @@ using SpheneShared.Models;
 namespace SpheneServer.Hubs;
 
 /// <summary>
-/// Phase-2 publishing pipeline endpoints - member submission paths, the staff
-/// review queue, per-shell publishing policy, entity-reference resolution and
-/// the community media upload channel. Member writes NEVER carry an
-/// authoritative status: <see cref="PublishingService.ResolveWrite"/> decides
-/// the effective state from policy + role so crafted DTOs cannot bypass review.
+/// Publishing pipeline endpoints - submissions, review queue, per-shell policy, entity references, media upload.
+/// Member writes never carry authoritative status;
+/// <see cref="PublishingService.ResolveWrite"/> decides so crafted DTOs cannot bypass review.
 /// </summary>
 public partial class SpheneHub
 {
@@ -64,11 +62,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Member/author submission path for community news. Unlike
-    /// <see cref="GroupUpsertCommunityNews"/> (the staff editor) this always
-    /// resolves through the shell policy - a member never chooses the final
-    /// status, the server clamps publish/schedule intents into the review
-    /// queue under ApprovalRequired and rejects writes under StaffOnly.
+    /// Member/author news submission -
+    /// unlike <see cref="GroupUpsertCommunityNews"/> (staff editor) this resolves through shell policy:
+    /// publish/schedule intents clamp into the review queue under ApprovalRequired, rejected under StaffOnly.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellNewsPostDto?> GroupSubmitCommunityNews(SyncshellNewsPostUpdateDto dto)
@@ -119,9 +115,8 @@ public partial class SpheneHub
             {
                 GroupGID = dto.Group.GID,
                 AuthorUid = UserUID,
-                // The entity initializer defaults Status to Published (legacy
-                // live-post semantics) - a fresh submission always starts at
-                // Draft so the transition gate below detects this publish.
+                // The entity initializer defaults Status to Published -
+                // a fresh submission always starts at Draft so the transition gate below detects this publish.
                 Status = (int)ContentPublishStatus.Draft,
                 CreatedAt = DateTime.UtcNow
             };
@@ -176,9 +171,10 @@ public partial class SpheneHub
         return MapNews(entity);
     }
 
-    /// <summary><c>@uid</c>/<c>@alias</c> mention fan-out - dedupe-keyed per
-    /// (content, recipient) so edits never re-notify; fires only on the
-    /// transition into <see cref="ContentPublishStatus.Published"/>.</summary>
+    /// <summary>
+    /// <c>@uid</c>/<c>@alias</c> mention fan-out - dedupe-keyed per (content, recipient);
+    /// fires only on the transition into <see cref="ContentPublishStatus.Published"/>.
+    /// </summary>
     private async Task PushMentionNotificationsAsync(string gid, string kind, long id,
         string title, string? body)
     {
@@ -305,10 +301,7 @@ public partial class SpheneHub
             items.OrderBy(i => i.SubmittedAt).ToList());
     }
 
-    /// <summary>
-    /// Member photo submission - always lands in PendingApproval for
-    /// non-staff; staff submissions publish straight through.
-    /// </summary>
+    /// <summary>Member photo submission - always lands in PendingApproval for non-staff; staff submissions publish straight through.</summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellGalleryImageDto?> GroupSubmitCommunityGalleryImage(
         SyncshellGalleryImageUpdateDto dto)
@@ -433,9 +426,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Server-side entity reference resolution - markdown tokens become
-    /// visibility-checked cards; invisible targets resolve to kind-only
-    /// placeholders so existence/content never leaks to the caller.
+    /// Server-side entity reference resolution - tokens become visibility-checked cards;
+    /// invisible targets resolve to kind-only placeholders.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<List<EntityCardDto>> EntityResolveReferences(List<string> tokens)
@@ -482,9 +474,7 @@ public partial class SpheneHub
             fetch?.ToString() + "{hash}");
     }
 
-    // ------------------------------------------------------------------
     //  helpers
-    // ------------------------------------------------------------------
 
     private async Task<SyncshellPublishingPolicy> LoadPolicyAsync(string gid)
     {
@@ -495,10 +485,7 @@ public partial class SpheneHub
         return PublishingService.ParsePolicy(json);
     }
 
-    /// <summary>
-    /// Review-queue notification recipients - owner, moderators and any
-    /// staff assignee holding <paramref name="permission"/>.
-    /// </summary>
+    /// <summary>Review-queue notification recipients - owner, moderators and any staff assignee holding <paramref name="permission"/>.</summary>
     private async Task<List<string>> CollectReviewerUidsAsync(string gid, SyncshellStaffPermission permission)
     {
         var uids = await DbContext.GroupPairs.AsNoTracking()

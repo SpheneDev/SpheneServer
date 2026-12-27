@@ -11,17 +11,8 @@ using SpheneShared.Models;
 namespace SpheneServer.Hubs;
 
 /// <summary>
-/// Phase 4 - comments, reactions, reports and moderation for community
-/// news/events and personal blog posts.
-///
-/// Authorization flow on every endpoint:
-///   1. ResolveTargetAsync - loads the host row and the caller's access
-///      (uniform not-found for invisible blog posts; community targets
-///      require membership).
-///   2. Capability - member writes (comments_mode policy), author edits,
-///      or moderation scope (community staff bit / blog owner / platform).
-/// Blog paths NEVER consult community staff bits; community paths NEVER
-/// consult User.IsModerator for blog rows.
+/// Comments, reactions, reports and moderation for community news/events and blogs. Authorization:
+/// ResolveTargetAsync checks host + caller access, then capability. Blog paths never consult staff bits.
 /// </summary>
 public partial class SpheneHub
 {
@@ -40,9 +31,7 @@ public partial class SpheneHub
         CommunityCommentService.ModerationScope ModerationScope,
         string? DenyReason = null);
 
-    // ------------------------------------------------------------------
     //  Reads - keyset-paginated roots and replies
-    // ------------------------------------------------------------------
 
     /// <summary>Root comments page - newest first, keyset cursor.</summary>
     [Authorize(Policy = "Identified")]
@@ -124,9 +113,7 @@ public partial class SpheneHub
         return map;
     }
 
-    // ------------------------------------------------------------------
     //  Writes - upsert (create/reply/edit) + author delete
-    // ------------------------------------------------------------------
 
     /// <summary>Create a root comment/reply or edit an existing one.</summary>
     [Authorize(Policy = "Identified")]
@@ -210,9 +197,7 @@ public partial class SpheneHub
         return outcome.Success;
     }
 
-    // ------------------------------------------------------------------
     //  Moderation - hide/restore/remove + thread lock
-    // ------------------------------------------------------------------
 
     /// <summary>Moderation transition on one comment or the whole thread.</summary>
     [Authorize(Policy = "Identified")]
@@ -277,9 +262,7 @@ public partial class SpheneHub
         return ToCommentDto(outcome.Comment, true, modAuthors);
     }
 
-    // ------------------------------------------------------------------
     //  Reactions - state-based writes + aggregate/who reads
-    // ------------------------------------------------------------------
 
     /// <summary>Set=true ensures the reaction exists; Set=false ensures it
     /// doesn't. Idempotent - the PK is the uniqueness authority.</summary>
@@ -299,10 +282,8 @@ public partial class SpheneHub
         {
             return new(dto.TargetKind, dto.TargetId, [], [], 0);
         }
-        // Toggle mode decides the direction from the stored row, not the
-        // client's guess - feed rows cache viewer state that can lag behind
-        // writes made in other surfaces, and a stale guess flipped the write
-        // into a no-op or a re-add of something the user meant to remove
+        // Toggle mode decides the direction from the stored row, not the client's guess -
+        // feed rows cache viewer state that can lag behind writes made in other surfaces.
         var set = dto.Set;
         if (dto.Toggle)
         {
@@ -316,11 +297,9 @@ public partial class SpheneHub
             UserUID, emoji, set, access.GroupGid, access.OwnerUid,
             DateTime.UtcNow).ConfigureAwait(false);
 
-        // Reactions notify the author once per user/kind/target - the durable
-        // dedupe key means remove+re-add never re-notifies. Comment reactions
-        // go to the comment's author with the thread host as link container
-        // and the comment id as sub target - the deep-link lands inside the
-        // thread, not just on the post.
+        // Reactions notify the author once per user/kind/target -
+        // the durable dedupe key means remove+re-add never re-notifies. Comment reactions link with the comment id as sub target
+        // so the deep-link lands inside the thread.
         var notifyUid = comment?.AuthorUid ?? access.TargetAuthorUid;
         if (outcome.Inserted && notifyUid != null
             && !string.Equals(notifyUid, UserUID, StringComparison.Ordinal))
@@ -341,11 +320,9 @@ public partial class SpheneHub
         {
             if (access.GroupGid != null)
             {
-                // No section: comment-level reactions would carry the comment
-                // id, not the host id - clients invalidate their open thread
-                // caches for the whole shell page on a section-less push.
-                // Marked reactions-only: feeds patch their own toggles
-                // locally, so nobody needs a wholesale reload for a count.
+                // No section: comment-level reactions carry the comment id, not the host id -
+                // clients invalidate open thread caches on a section-less push.
+                // Reactions-only: feeds patch their own toggles locally, so nobody needs a wholesale reload for a count.
                 await PushCommunityChangedAsync(access.GroupGid,
                     reactionsOnly: true,
                     reactionTargetKind: comment == null ? kind : null,
@@ -353,12 +330,9 @@ public partial class SpheneHub
             }
             else if (access.OwnerUid != null)
             {
-                // Fine-grained reaction push - the coarse profile invalidation
-                // made every viewer's page collapse into a reload for a count
-                // change. Clients patch thread summaries and feed rows in
-                // place; the host coordinates ride along even for
-                // comment-level reactions because the thread is keyed on the
-                // host, never the comment.
+                // Fine-grained reaction push -
+                // the coarse profile invalidation made every viewer's page reload for a count change. Clients patch thread summaries and feed rows in place (host coordinates ride along even for comment-level reactions -
+                // the thread is keyed on the host).
                 var pushKind = comment != null ? comment.TargetKind : kind;
                 var pushId = comment != null ? comment.TargetId : hostId;
                 await PushUserReactionChangedAsync(access.OwnerUid, pushKind,
@@ -416,10 +390,11 @@ public partial class SpheneHub
             uids.Where(byUid.ContainsKey).Select(u => byUid[u]).ToList(), next);
     }
 
-    /// <summary>Resolves a reaction target: for Comment targets the reaction's
-    /// host is the COMMENT row and visibility comes from ITS thread target.
-    /// <see cref="CommunityComment"/> rides along so callers can address the
-    /// comment's author and thread host without a second fetch.</summary>
+    /// <summary>
+    /// Resolves a reaction target;
+    /// for Comment targets the host is the comment row and visibility comes from its thread target.
+    /// <see cref="CommunityComment"/> rides along for author/thread-host addressing.
+    /// </summary>
     private async Task<(int StoredKind, long StoredId, CommentTargetAccess? Access,
         CommunityComment? Comment)> ResolveReactionTargetAsync(ReactionSetDto dto)
     {
@@ -430,8 +405,8 @@ public partial class SpheneHub
             if (host == null) return (0, 0, null, null);
             var access = await ResolveCommentTargetAsync((CommentTargetKind)host.TargetKind,
                 host.TargetId, dto.OwnerUid, dto.Group?.GID).ConfigureAwait(false);
-            // Comment reactions store kind=Comment + the comment id; the ACL
-            // is the thread's - same visibility as reading the comment.
+            // Comment reactions store kind=Comment + the comment id. The ACL is the thread's -
+            // same visibility as reading the comment.
             return ((int)ReactionTargetKind.Comment, dto.TargetId, access, host);
         }
         var commentKind = dto.TargetKind switch
@@ -455,9 +430,7 @@ public partial class SpheneHub
             emojiCounts, viewerEmojis);
     }
 
-    /// <summary>Emoji writes win; legacy kind writes translate through the
-    /// canonical map, so both client generations land on the same row.
-    /// Bounded length keeps the identity column honest.</summary>
+    /// <summary>Emoji writes win; legacy kind writes translate through the canonical map so both client generations land on the same row.</summary>
     private static string ResolveReactionEmoji(ReactionSetDto dto)
     {
         var emoji = string.IsNullOrWhiteSpace(dto.Emoji)
@@ -466,9 +439,7 @@ public partial class SpheneHub
         return emoji.Length is > 0 and <= 24 ? emoji : string.Empty;
     }
 
-    // ------------------------------------------------------------------
     //  Reports + moderation queues
-    // ------------------------------------------------------------------
 
     /// <summary>Reporter files a report - deduped by the partial unique index.</summary>
     [Authorize(Policy = "Identified")]
@@ -636,15 +607,12 @@ public partial class SpheneHub
             .SingleOrDefaultAsync().ConfigureAwait(false);
     }
 
-    // ------------------------------------------------------------------
     //  Target resolution - the single ACL authority
-    // ------------------------------------------------------------------
 
     /// <summary>
-    /// Loads the comment host row and resolves the caller's access. Invisible
-    /// blog posts return CanView=false with no distinguishing error - reads,
-    /// writes, summaries and reports all funnel through this one path so no
-    /// endpoint can leak the existence of an inaccessible post.
+    /// Loads the comment host row and resolves the caller's access.
+    /// Invisible blog posts return CanView=false with no distinguishing error -
+    /// every read/write/report funnels through this one path.
     /// </summary>
     private async Task<CommentTargetAccess> ResolveCommentTargetAsync(
         CommentTargetKind kind, long targetId, string? ownerUid, string? groupGid)
@@ -692,9 +660,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// THE blog ACL - every blog comment/reaction/report/read/write resolves
-    /// through this check (requirement: single authority). Order: self →
-    /// profile flags → bidirectional block → publish status → scope.
+    /// The blog ACL - every blog comment/reaction/report resolves through this check. Order: self, profile flags,
+    /// bidirectional block, publish status, scope.
     /// </summary>
     private async Task<(bool CanView, bool CanWrite, CommunityCommentService.ModerationScope Scope)>
         BlogTargetAclAsync(UserProfileBlogPost post)
@@ -730,9 +697,8 @@ public partial class SpheneHub
         }
 
         var paired = await IsPairedWithAsync(post.UserUID).ConfigureAwait(false);
-        // A Public-scope post only reaches strangers when the author opted in
-        // AND shares the Chronicles section at the Everyone tier - the post
-        // scope can narrow its own audience but never widen past the section.
+        // A Public-scope post only reaches strangers when the author opted in AND shares the Chronicles section at the Everyone
+        // tier - the post scope can narrow its audience but never widen past the section.
         var blogPublic = profile.PublicProfileOptIn
             && ProfileAudience.GetTier(profile.ProfileVisibility,
                 profile.ProfileAudience, ProfileVisibility.HideBlog)
@@ -794,17 +760,15 @@ public partial class SpheneHub
         new(kind, id, null, null, null, false, false, false,
             CommunityCommentService.ModerationScope.None);
 
-    // ------------------------------------------------------------------
     //  DTO mapping + notifications
-    // ------------------------------------------------------------------
 
     private CommunityCommentDto ToCommentDto(CommunityComment c, bool viewerModerates,
         IReadOnlyDictionary<string, UserData>? authors = null)
     {
         var mine = string.Equals(c.AuthorUid, UserUID, StringComparison.Ordinal);
         var state = (CommentState)c.State;
-        // Body policy: visible → everyone; hidden → moderators + author for
-        // appeal context; removed/author-deleted → never served again.
+        // Body policy:
+        // visible → everyone. Hidden → moderators + author for appeal context. Removed/author-deleted → never served again.
         var showBody = state == CommentState.Visible
             || (state == CommentState.ModeratorHidden && (viewerModerates || mine));
         var showReason = state != CommentState.Visible && (viewerModerates || mine);
@@ -887,11 +851,10 @@ public partial class SpheneHub
             snippetById.GetValueOrDefault(r.TargetId))).ToList();
     }
 
-    /// <summary>Pushes a fine-grained reaction change on profile-owned
-    /// content to the owner's online paired viewers and the owner's own
-    /// sessions - the same audience <see cref="PushUserProfileChangedAsync"/>
-    /// addresses, but the coordinates let clients patch counts in place
-    /// instead of dropping every cached profile surface.</summary>
+    /// <summary>
+    /// Pushes a fine-grained reaction change on profile-owned content to the owner's paired viewers and own sessions -
+    /// coordinates let clients patch counts in place.
+    /// </summary>
     private async Task PushUserReactionChangedAsync(string uid, int hostKind,
         long hostId, bool commentLevel)
     {
@@ -905,10 +868,10 @@ public partial class SpheneHub
         await Clients.User(uid).Client_UserReactionChanged(dto).ConfigureAwait(false);
     }
 
-    /// <summary>Pushes a user-profile content refresh (blog posts, their
-    /// comments and reactions) to the owner's online paired viewers and the
-    /// owner's own sessions. Reuses the profile-update push so every client
-    /// surface drops stale profile state in one place.</summary>
+    /// <summary>
+    /// Pushes a profile-content refresh (blog posts, comments,
+    /// reactions) to the owner's paired viewers and own sessions via the profile-update push.
+    /// </summary>
     private async Task PushUserProfileChangedAsync(string uid)
     {
         var paired = await GetAllPairedUnpausedUsers(uid).ConfigureAwait(false);

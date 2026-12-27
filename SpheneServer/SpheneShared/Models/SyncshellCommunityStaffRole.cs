@@ -3,9 +3,8 @@ using System.ComponentModel.DataAnnotations;
 namespace SpheneShared.Models;
 
 /// <summary>
-/// Custom staff job on a syncshell community (Barkeeper, Photographer, …).
-/// Carries the capability flags that gate the community write endpoints, so an
-/// owner can delegate e.g. event management without granting moderation.
+/// Custom staff job on a community (Barkeeper, Photographer,
+/// ...) carrying capability flags so owners can delegate without moderation powers.
 /// </summary>
 public class SyncshellCommunityStaffRole
 {

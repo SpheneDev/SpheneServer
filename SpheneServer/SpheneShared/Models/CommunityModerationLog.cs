@@ -3,11 +3,10 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace SpheneShared.Models;
 
-/// <summary>Immutable audit record for every moderation action - comment
-/// state changes, thread locks, report resolutions. <see cref="ActorScope"/>
-/// records WHICH hat the actor wore (1 blog owner · 2 community staff ·
-/// 3 platform moderator) so restore authority never depends on the comment's
-/// current state alone.</summary>
+/// <summary>
+/// Immutable audit record for moderation actions. <see cref="ActorScope"/> records which hat acted (1 owner, 2 staff,
+/// 3 platform) so restore authority never depends on current state.
+/// </summary>
 public class CommunityModerationLog
 {
     [Key]

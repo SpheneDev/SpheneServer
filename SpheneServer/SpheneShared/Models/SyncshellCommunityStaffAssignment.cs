@@ -2,11 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace SpheneShared.Models;
 
-/// <summary>
-/// Links a group member to a staff role - members with an assignment count as
-/// staff even when they are not moderators. One row per (member, role) pair;
-/// a member may hold several jobs and their permission flags union.
-/// </summary>
+/// <summary>Links a member to a staff role - assignees count as staff without moderator powers; several jobs union their permission flags.</summary>
 public class SyncshellCommunityStaffAssignment
 {
     [Key]

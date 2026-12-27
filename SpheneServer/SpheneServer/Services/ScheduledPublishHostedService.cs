@@ -6,12 +6,9 @@ using SpheneShared.Data;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Materializes due scheduled publications - flips
-/// <see cref="ContentPublishStatus.Scheduled"/> rows whose
-/// <c>ScheduledForUtc</c> passed into <c>Published</c>. Cheap poll (60 s);
-/// reads stay correct even between sweeps because
-/// <see cref="PublishingService.IsVisible"/> treats due-scheduled as visible
-/// - the sweep only normalizes the stored state.
+/// Materializes due scheduled publications (Scheduled to Published once ScheduledForUtc passes).
+/// Reads stay correct between sweeps via <see cref="PublishingService.IsVisible"/> -
+/// the sweep only normalizes stored state.
 /// </summary>
 public sealed class ScheduledPublishHostedService : BackgroundService
 {

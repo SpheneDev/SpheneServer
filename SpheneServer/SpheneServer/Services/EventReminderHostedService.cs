@@ -8,18 +8,8 @@ using SpheneShared.Models;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Durable event reminder sweep - polls upcoming published events with a
-/// <see cref="SyncshellCommunityEvent.RemindersJson"/> offset list and pushes
-/// one <see cref="UserNotificationKind.EventReminder"/> per
-/// (event, occurrence, offset, attendee) through
-/// <see cref="NotificationWriter"/>.
-///
-/// Restart-safety is carried entirely by the persisted dedupe key
-/// (<c>event-rem:{id}:{occurrenceTicks}:{offset}:{uid}</c>): the same due
-/// reminder can be scanned a hundred times and notifies once, so no separate
-/// dispatch table or in-memory state is needed. A sweep also flips
-/// <see cref="EventLifecycleStatus.Scheduled"/> events whose end passed to
-/// <see cref="EventLifecycleStatus.Completed"/>.
+/// Durable reminder sweep - polls upcoming published events and pushes one EventReminder per (event, occurrence, offset,
+/// attendee). Restart-safety lives in the persisted dedupe key alone. Also flips ended Scheduled events to Completed.
 /// </summary>
 public sealed class EventReminderHostedService : BackgroundService
 {
@@ -89,9 +79,7 @@ public sealed class EventReminderHostedService : BackgroundService
         return delivered;
     }
 
-    /// <summary>Fires every due offset of one event's next occurrence;
-    /// reminders whose occurrence already started are skipped (a reminder
-    /// after the fact is noise, not signal).</summary>
+    /// <summary>Fires every due offset of an event's next occurrence; reminders past their occurrence are skipped.</summary>
     private async Task<int> DeliverDueRemindersAsync(SpheneDbContext ctx,
         SyncshellCommunityEvent evt, DateTime now, CancellationToken token)
     {
@@ -137,9 +125,10 @@ public sealed class EventReminderHostedService : BackgroundService
         return dueOffsets.Count * recipients.Count;
     }
 
-    /// <summary>Scheduled events whose end (or start for point events)
-    /// passed are marked Completed - keeps the calendar honest without any
-    /// staff action.</summary>
+    /// <summary>
+    /// Scheduled events whose end (or start for point events) passed are marked Completed -
+    /// keeps the calendar honest without any staff action.
+    /// </summary>
     private async Task<int> CompleteElapsedEventsAsync(SpheneDbContext ctx,
         DateTime now, CancellationToken token)
     {

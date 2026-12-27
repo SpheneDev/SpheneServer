@@ -161,9 +161,8 @@ public class SpheneDbContext : DbContext
         mb.Entity<GroupTempInvite>().HasIndex(c => c.Invite);
         mb.Entity<UserProfileData>().ToTable("user_profile_data");
         mb.Entity<UserProfileData>().HasKey(c => c.UserUID);
-        // Existing profiles keep the historic opt-in meaning "everything not
-        // hidden is public" - strangers only reach a section when its bit is
-        // cleared here, so the column starts fully open.
+        // Existing profiles keep the historic opt-in meaning "everything not hidden is public" -
+        // strangers only reach a section when its bit is cleared here, so the column starts fully open.
         mb.Entity<UserProfileData>().Property(c => c.ProfileAudience).HasDefaultValue(0xFF);
         mb.Entity<UserProfileGalleryImage>().ToTable("user_profile_gallery_images");
         mb.Entity<UserProfileGalleryImage>().HasIndex(g => g.UserUID);
@@ -355,10 +354,9 @@ public class SpheneDbContext : DbContext
         mb.Entity<UserNotification>().HasIndex(n => new { n.RecipientUID, n.DedupeKey })
             .IsUnique().HasFilter("dedupe_key IS NOT NULL");
 
-        // Phase 4 - comments: polymorphic target + depth-2 threading.
-        // Roots carry parent_id IS NULL AND root_id IS NULL; replies carry both.
-        // The CHECK pins the invariant - a reply with a null root_id can never
-        // commit, which removes the need to pre-fetch a generated id.
+        // Phase 4 - comments:
+        // polymorphic target + depth-2 threading. Roots carry parent_id IS NULL AND root_id IS NULL, replies carry both.
+        // The CHECK pins the invariant so a generated id never needs pre-fetching.
         mb.Entity<CommunityComment>().ToTable("community_comments", t =>
             t.HasCheckConstraint("ck_community_comments_root",
                 "(parent_id IS NULL) = (root_id IS NULL)"));
@@ -395,8 +393,8 @@ public class SpheneDbContext : DbContext
             .HasForeignKey(r => r.OwnerUid).OnDelete(DeleteBehavior.Cascade);
         mb.Entity<CommunityReport>().HasOne(r => r.Reporter).WithMany()
             .HasForeignKey(r => r.ReporterUid).OnDelete(DeleteBehavior.Cascade);
-        // One OPEN report per reporter per target - resolved reports may be
-        // re-filed; the partial unique index is the dedupe authority.
+        // One OPEN report per reporter per target -
+        // resolved reports may be re-filed. The partial unique index is the dedupe authority.
         mb.Entity<CommunityReport>().HasIndex(r => new { r.ReporterUid, r.TargetKind, r.TargetId })
             .IsUnique().HasFilter("state = 0");
         mb.Entity<CommunityReport>().HasIndex(r => new { r.GroupGID, r.State });

@@ -117,9 +117,8 @@ public partial class SpheneHub
                 .ConfigureAwait(false);
         }
 
-        // Public city syncshells share one logical consent. The rows stay
-        // per-shell for compatibility, so the newest accepted city row is
-        // authoritative for every generated city shell on every world.
+        // Public city syncshells share one logical consent -
+        // the newest accepted city row is authoritative for every generated city shell on every world.
         return await GetPublicCityConsents()
             .Where(c => c.HasAccepted)
             .OrderByDescending(c => c.AcceptedRulesVersion)
@@ -324,7 +323,6 @@ public partial class SpheneHub
             throw new System.Exception($"Max groups for user is {_maxExistingGroupsByUser}, max joined groups is {_maxJoinedGroupsByUser}.");
         }
 
-        // Validate alias if provided
         string? alias = null;
         if (dto?.Alias != null)
         {
@@ -506,9 +504,8 @@ public partial class SpheneHub
         var groupGid = group.GID;
         var effectivePolicy = EffectiveJoinPolicy(group);
 
-        // Area-bound shells join exclusively through the area-bound join
-        // request (consent + location flow) - the generic GID/password path
-        // must not offer membership for them.
+        // Area-bound shells join exclusively through the area-bound join request (consent + location flow) -
+        // the generic GID/password path must not offer membership.
         if (await DbContext.AreaBoundSyncshells.AsNoTracking()
                 .AnyAsync(a => a.GroupGID == groupGid).ConfigureAwait(false))
             return new GroupJoinInfoDto(null, null, GroupPermissions.NoneSet, false, effectivePolicy);
@@ -530,8 +527,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// The gate that decides whether a join credential is sufficient for the
-    /// shell's effective join policy - shared by probe and finalize.
+    /// The gate that decides whether a join credential is sufficient for the shell's effective join policy -
+    /// shared by probe and finalize.
     /// </summary>
     private static bool JoinCredentialSatisfied(SyncshellJoinPolicy policy, Group group,
         string hashedPw, GroupTempInvite? oneTimeInvite) => policy switch
@@ -584,17 +581,14 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Shared member-creation path - used by the self-service join finalize
-    /// and by membership-application approval. Creates the pair + preferred
-    /// permissions, syncs per-member permission rows and pushes the
-    /// pair-joined/full-info notifications.
+    /// Shared member-creation path for self-service join and application approval: pair + preferred permissions,
+    /// per-member permission sync, join/full-info pushes.
     /// </summary>
     private async Task<bool> CompleteGroupJoinAsync(Group group, string joinerUid, string? joinerCharaIdent,
         GroupUserPreferredPermissions joinPermissions, string aliasOrGid)
     {
-        // Area-bound membership is created only by the area-bound join flow
-        // (JoinUserToGroup after consent/location) - blocking here also stops
-        // owner-approved applications from bypassing the location gate.
+        // Area-bound membership is created only by the area-bound join flow -
+        // blocking here also stops owner-approved applications from bypassing the location gate.
         if (await DbContext.AreaBoundSyncshells.AsNoTracking()
                 .AnyAsync(a => a.GroupGID == group.GID).ConfigureAwait(false))
             return false;
@@ -916,9 +910,8 @@ public partial class SpheneHub
         var groups = await DbContext.GroupPairs.Include(g => g.Group).Include(g => g.Group.Owner).Where(g => g.GroupUserUID == UserUID).AsNoTracking().ToListAsync().ConfigureAwait(false);
         var memberGids = groups.Select(g => g.GroupGID).Distinct(StringComparer.Ordinal).ToList();
 
-        // Staff assignments are an administrative affiliation of their own - a
-        // staff member keeps shell access even where no live pair row exists
-        // (e.g. after leaving a bound area). Those shells join the member set.
+        // Staff assignments are an administrative affiliation of their own -
+        // a staff member keeps shell access even without a live pair row. Those shells join the member set.
         var callerStaffGids = await DbContext.SyncshellCommunityStaffAssignments.AsNoTracking()
             .Where(a => a.UserUID == UserUID).Select(a => a.GroupGID).Distinct()
             .ToListAsync().ConfigureAwait(false);
@@ -956,9 +949,7 @@ public partial class SpheneHub
 
     /// <summary>
     /// Full-info entries for shells the caller staffs without a live pair.
-    /// NoneSet preferred permissions keep them out of every pairing and
-    /// synchronization surface - the staff affiliation grants administrative
-    /// access only, never area-independent appearance sync.
+    /// NoneSet permissions keep them out of pairing surfaces - staff affiliation grants administrative access only.
     /// </summary>
     private async Task<List<GroupFullInfoDto>> GetStaffOnlyInfosAsync(List<string> staffOnlyGids,
         Dictionary<string, Dictionary<string, GroupPairUserInfo>> rosters,
@@ -1009,9 +1000,7 @@ public partial class SpheneHub
         return result.Count == 0 ? null : result;
     }
 
-    /// <summary>One batched identity lookup covering every uid the community
-    /// aggregate references - staff assignments, authors and uploaders - so
-    /// surfaces render names and never fall back to raw uids.</summary>
+    /// <summary>One batched identity lookup for every uid the community aggregate references - surfaces render names, never raw uids.</summary>
     private async Task<List<UserData>?> LoadMemberIdentitiesAsync(
         List<SyncshellCommunityStaffAssignment> assignments,
         List<SyncshellCommunityNewsPost> news,
@@ -1049,9 +1038,10 @@ public partial class SpheneHub
         return states[gid];
     }
 
-    /// <summary>Batch-loads the compact staff projection for group snapshots.
-    /// Empty shells still receive an empty state so new servers are
-    /// distinguishable from older servers that simply lack the field.</summary>
+    /// <summary>
+    /// Batch-loads the compact staff projection for group snapshots;
+    /// empty shells still get an empty state so new servers are distinguishable from old ones lacking the field.
+    /// </summary>
     private async Task<Dictionary<string, SyncshellStaffStateDto>> GetStaffStatesAsync(List<string> gids)
     {
         var result = new Dictionary<string, SyncshellStaffStateDto>(StringComparer.Ordinal);
@@ -1075,10 +1065,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Per-shell privileged roster (moderator, pinned and staff-assigned
-    /// users) plus authoritative member counts for <paramref name="gids"/>.
-    /// The roster is viewer-independent - every caller sees the same staff
-    /// set regardless of who currently holds a live pair inside a bound area.
+    /// Per-shell privileged roster (moderator, pinned,
+    /// staff-assigned) plus authoritative member counts for <paramref name="gids"/>; viewer-independent.
     /// </summary>
     private async Task<(Dictionary<string, Dictionary<string, GroupPairUserInfo>> Rosters,
                         Dictionary<string, int> MemberCounts)> GetPrivilegedRostersAsync(List<string> gids)
@@ -1123,9 +1111,7 @@ public partial class SpheneHub
                 && uids.Contains(pair.GroupUserUID));
             roster[pair.GroupUserUID] = flags;
         }
-        // Pair-less staff (e.g. left a bound area) stay in the privileged
-        // roster - the assignment is the authoritative staff record, not the
-        // pair row.
+        // Pair-less staff stay in the privileged roster - the assignment is the authoritative staff record, not the pair row.
         foreach (var (gid, uids) in staffUidsByGid)
         {
             var roster = rosters.TryGetValue(gid, out var existing)
@@ -1171,7 +1157,6 @@ public partial class SpheneHub
         
         if (existingBinding != null)
         {
-            // Update existing binding settings
             existingBinding.AutoBroadcastEnabled = dto.Settings.AutoBroadcastEnabled;
             existingBinding.RequireOwnerPresence = dto.Settings.RequireOwnerPresence;
             existingBinding.MaxAutoJoinUsers = dto.Settings.MaxAutoJoinUsers;
@@ -1209,7 +1194,6 @@ public partial class SpheneHub
         }
         else
         {
-            // Create new binding
             var newBinding = new AreaBoundSyncshell()
             {
                 GroupGID = dto.Group.GID,
@@ -1458,7 +1442,6 @@ public partial class SpheneHub
             // Owner is offline, automatically approve the join request
             _logger.LogDebug("Owner {OwnerUID} is offline, automatically approving area-bound join request for syncshell {SyncshellGID}", owner.UID, dto.Group.GID);
             
-            // Create an auto-approved response
             var autoResponse = new AreaBoundJoinResponseDto(
                 dto.Group,
                 dto.User,
@@ -1580,7 +1563,6 @@ public partial class SpheneHub
             .AnyAsync(g => g.GroupGID == group.GID && g.BannedUserUID == userUID).ConfigureAwait(false);
         if (isBanned) return;
 
-        // Check group capacity
         var existingUserCount = await DbContext.GroupPairs.AsNoTracking()
             .CountAsync(g => g.GroupGID == group.GID).ConfigureAwait(false);
         if (existingUserCount >= _maxGroupUserCount) return;
@@ -1592,14 +1574,12 @@ public partial class SpheneHub
         // Get all pairs before we join
         var allUserPairs = await GetAllPairInfo(userUID).ConfigureAwait(false);
 
-        // Create new group pair
         GroupPair newPair = new()
         {
             GroupGID = group.GID,
             GroupUserUID = userUID,
         };
 
-        // Handle preferred permissions
         var preferredPerms = await DbContext.GroupPairPreferredPermissions
             .SingleOrDefaultAsync(u => u.UserUID == userUID && u.GroupGID == group.GID).ConfigureAwait(false);
         
@@ -1740,7 +1720,6 @@ public partial class SpheneHub
                 DbContext.Update(otherPermissionToSelf);
             }
 
-            // Send join notifications
             await Clients.User(userUID).Client_GroupPairJoined(new GroupPairFullInfoDto(group.ToGroupData(),
                 pair.ToUserData(), ownPermissionsToOther.ToUserPermissions(setSticky: ownPermissionsToOther.Sticky),
                 otherPermissionToSelf.ToUserPermissions(setSticky: false))).ConfigureAwait(false);
@@ -1799,7 +1778,6 @@ public partial class SpheneHub
 
                 if (!matches) continue;
 
-                // Apply matching mode logic
                 switch (location.MatchingMode)
                 {
                     case AreaMatchingMode.ExactMatch:
@@ -1854,7 +1832,6 @@ public partial class SpheneHub
 
             if (isBanned) continue;
 
-            // Check owner presence requirement
             if (syncshell.RequireOwnerPresence)
             {
                 var ownerIdent = await GetUserIdent(syncshell.Group.OwnerUID).ConfigureAwait(false);
@@ -1927,7 +1904,6 @@ public partial class SpheneHub
 
         if (groupPair == null) return null;
 
-        // Get welcome page data
         var welcomePage = await DbContext.SyncshellWelcomePages
             .SingleOrDefaultAsync(w => w.GroupGID == dto.Group.GID)
             .ConfigureAwait(false);
@@ -1973,7 +1949,6 @@ public partial class SpheneHub
             await DbContext.SyncshellWelcomePages.AddAsync(welcomePage).ConfigureAwait(false);
         }
 
-        // Update welcome page data
         welcomePage.WelcomeText = dto.WelcomeText;
         welcomePage.WelcomeImageBase64 = dto.WelcomeImageBase64;
         welcomePage.ImageFileName = dto.ImageFileName;
@@ -2081,8 +2056,8 @@ public partial class SpheneHub
         }
 
         welcomePage.WelcomeText = dto.Description;
-        // Hash-based media writes supersede base64 - the payload already lives
-        // on the file server; the row records it for later GC.
+        // Hash-based media writes supersede base64 -
+        // the payload already lives on the file server. The row records it for later GC.
         if (dto.BannerMediaHash != null)
         {
             welcomePage.WelcomeMediaHash = dto.BannerMediaHash;
@@ -2093,9 +2068,8 @@ public partial class SpheneHub
         else
         {
             welcomePage.WelcomeImageBase64 = dto.BannerImageBase64;
-            // Explicit "no banner" intent or a base64 write both supersede a
-            // stored hash - a bare null hash alone proves nothing (older
-            // clients simply don't model the field).
+            // Explicit "no banner" intent or a base64 write both supersede a stored hash -
+            // a bare null hash proves nothing (older clients don't model the field).
             if (dto.ClearBanner || dto.BannerImageBase64 != null)
             {
                 welcomePage.WelcomeMediaHash = null;
@@ -2162,17 +2136,14 @@ public partial class SpheneHub
         var memberCount = await DbContext.GroupPairs.AsNoTracking()
             .CountAsync(p => p.GroupGID == dto.Group.GID).ConfigureAwait(false);
 
-        // Assigned staff keep member-level read even without a live pair row
-        // (e.g. after leaving a bound area) - the assignment is the
-        // administrative membership, not the synchronization pair.
+        // Assigned staff keep member-level read even without a live pair row - the assignment is the administrative membership,
+        // not the synchronization pair.
         var isStaffAssigned = groupPair == null
             && await DbContext.SyncshellCommunityStaffAssignments.AsNoTracking()
                 .AnyAsync(a => a.GroupGID == dto.Group.GID && a.UserUID == UserUID)
                 .ConfigureAwait(false);
 
-        // Non-members get a trimmed public preview - profile, links and rules
-        // only - and only when the shell is discoverable: area-bound or
-        // publicly listed in the directory.
+        // Non-members get a trimmed public preview - profile, links and rules only, and only when the shell is discoverable.
         var callerFavorited = await DbContext.SyncshellFavorites.AsNoTracking()
             .AnyAsync(f => f.GroupGID == dto.Group.GID && f.UserUID == UserUID)
             .ConfigureAwait(false);
@@ -2200,9 +2171,8 @@ public partial class SpheneHub
             var previewPresent = isAreaBound && callerFavorited
                 ? await PresentMemberIdentitiesAsync(dto.Group.GID).ConfigureAwait(false)
                 : null;
-            // Promotion needs visible events - the preview ships exactly the
-            // same slice GroupGetPublicCommunity serves: published + flagged
-            // Public. Members-only events never leak to outsiders.
+            // The preview ships exactly the slice GroupGetPublicCommunity serves:
+            // published + flagged Public. Member-only events never leak.
             var previewEvents = await DbContext.SyncshellCommunityEvents.AsNoTracking()
                 .Where(e => e.GroupGID == dto.Group.GID
                     && e.PublishStatus == (int)ContentPublishStatus.Published
@@ -2233,8 +2203,8 @@ public partial class SpheneHub
             .SingleOrDefaultAsync(w => w.GroupGID == dto.Group.GID)
             .ConfigureAwait(false);
 
-        // Event visibility: staff and authors see every row; members see
-        // published events only (draft/pending stay on the staff surface).
+        // Event visibility:
+        // staff and authors see every row. Members see published events only (draft/pending stay on the staff surface).
         var canManageEvents = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageEvents).ConfigureAwait(false);
         var events = await DbContext.SyncshellCommunityEvents
             .AsNoTracking()
@@ -2250,8 +2220,8 @@ public partial class SpheneHub
             .ToDictionaryAsync(p => p.EventId, p => p.Status)
             .ConfigureAwait(false);
 
-        // Non-staff see visible content only - published or due-scheduled; an
-        // author always keeps sight of their own draft/pending posts.
+        // Non-staff see visible content only -
+        // published or due-scheduled. An author always keeps sight of their own draft/pending posts.
         var canManageNews = await HasCommunityRights(dto.Group.GID, SyncshellStaffPermission.ManageNews).ConfigureAwait(false);
         var nowUtc = DateTime.UtcNow;
         var news = await DbContext.SyncshellCommunityNews
@@ -2280,9 +2250,8 @@ public partial class SpheneHub
             .ToListAsync()
             .ConfigureAwait(false);
 
-        // Per-viewer filtering: pending photos and restricted audiences stay
-        // on the staff side - members see published items addressed to them,
-        // uploaders always keep sight of their own submissions.
+        // Per-viewer filtering:
+        // pending photos and restricted audiences stay on the staff side. Uploaders always keep sight of their own submissions.
         var isStaff = await IsCommunityStaff(dto.Group.GID).ConfigureAwait(false);
         gallery = gallery.Where(g =>
                 (g.Status == 0 || isStaff
@@ -2316,8 +2285,7 @@ public partial class SpheneHub
                 DateTime.UnixEpoch, DateTime.UnixEpoch)
             : MapProfile(welcomePage);
 
-        // Community location: members see only the published snapshot; staff
-        // with page rights additionally see the unpublished draft so the
+        // Members see only the published location snapshot. Staff with page rights additionally see the unpublished draft so the
         // settings editor can roundtrip it.
         var canManagePage = await HasCommunityRights(dto.Group.GID,
             SyncshellStaffPermission.ManagePage).ConfigureAwait(false);
@@ -2374,9 +2342,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Profile-only community read · identity, accent and media references for
-    /// list/card surfaces. Same access gate as <see cref="GroupGetCommunity"/>
-    /// (member, area-bound or publicly listed) without the content aggregates.
+    /// Profile-only community read - identity, accent and media refs for list/card surfaces.
+    /// Same access gate as <see cref="GroupGetCommunity"/> without the content aggregates.
     /// </summary>
     public async Task<SyncshellProfileDto?> GroupGetCommunityProfile(GroupDto dto)
     {
@@ -2408,11 +2375,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Publishes, updates or unpublishes the shell's permanent community
-    /// location. Kept separate from <see cref="GroupSetCommunity"/> so
-    /// profile edits can't accidentally reset it. <paramref name="dto"/>
-    /// semantics: Destination null = keep the stored snapshot, Kind.None =
-    /// clear it (and unpublish), a valid housing address = replace it.
+    /// Publishes, updates or unpublishes the shell's permanent community location -
+    /// kept off <see cref="GroupSetCommunity"/> so profile edits cannot reset it. Destination null = keep,
+    /// Kind.None = clear+unpublish, valid address = replace.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetCommunityDestination(SyncshellCommunityDestinationUpdateDto dto)
@@ -2489,8 +2454,8 @@ public partial class SpheneHub
         }
 
         welcomePage.WelcomeText = dto.Description;
-        // Hash-based media writes supersede base64 - the payload already lives
-        // on the file server; the row records it for later GC.
+        // Hash-based media writes supersede base64 -
+        // the payload already lives on the file server. The row records it for later GC.
         if (dto.BannerMediaHash != null)
         {
             welcomePage.WelcomeMediaHash = dto.BannerMediaHash;
@@ -2501,9 +2466,8 @@ public partial class SpheneHub
         else
         {
             welcomePage.WelcomeImageBase64 = dto.BannerImageBase64;
-            // Explicit "no banner" intent or a base64 write both supersede a
-            // stored hash - a bare null hash alone proves nothing (older
-            // clients simply don't model the field).
+            // Explicit "no banner" intent or a base64 write both supersede a stored hash -
+            // a bare null hash proves nothing (older clients don't model the field).
             if (dto.ClearBanner || dto.BannerImageBase64 != null)
             {
                 welcomePage.WelcomeMediaHash = null;
@@ -2570,9 +2534,9 @@ public partial class SpheneHub
             .Select(g => new { Gid = g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.Gid, g => g.Count)
             .ConfigureAwait(false);
-        // Alias + join policy live on the group row - one lookup per listing
-        // would N+1, so load the groups once. The effective policy resolves
-        // through the same resolver the real join path uses.
+        // Alias + join policy live on the group row -
+        // load the groups once (per-listing lookups would N+1). The effective policy resolves through the real join path's
+        // resolver.
         var groups = await DbContext.Groups
             .Where(g => gids.Contains(g.GID))
             .ToDictionaryAsync(g => g.GID)
@@ -2611,11 +2575,10 @@ public partial class SpheneHub
         }).ToList();
     }
 
-    /// <summary>Bookmark/unbookmark a discoverable shell for the caller.
-    /// Favorites are private viewer state - nothing pushes and the shell
-    /// never learns who follows it. The shell must be viewable without
-    /// membership (publicly listed or area-bound), otherwise there would be
-    /// nothing to follow.</summary>
+    /// <summary>
+    /// Bookmark/unbookmark a discoverable shell - private viewer state, nothing pushes.
+    /// The shell must be viewable without membership (listed or area-bound).
+    /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupSetSyncshellFavorite(GroupDto dto, bool favorite)
     {
@@ -2649,9 +2612,10 @@ public partial class SpheneHub
         return true;
     }
 
-    /// <summary>The caller's bookmarked shells as directory-shaped rows -
-    /// powers the Followed section so the pages stay reachable without
-    /// membership.</summary>
+    /// <summary>
+    /// The caller's bookmarked shells as directory-shaped rows -
+    /// powers the Followed section so the pages stay reachable without membership.
+    /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<List<SyncshellDirectoryEntryDto>> GroupGetFavorites()
     {
@@ -2706,9 +2670,7 @@ public partial class SpheneHub
         }).ToList();
     }
 
-    /// <summary>Identities of everyone currently inside an area-bound shell -
-    /// live GroupPair rows. Capped so a crowded venue can't balloon the DTO;
-    /// avatar/name only, never appearance data.</summary>
+    /// <summary>Identities currently inside an area-bound shell (live GroupPair rows), capped; avatar/name only.</summary>
     private async Task<List<UserData>?> PresentMemberIdentitiesAsync(string gid)
     {
         var uids = await DbContext.GroupPairs.AsNoTracking()
@@ -2723,11 +2685,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Aggregated activity feed for every syncshell the caller belongs to:
-    /// newest published news, upcoming events and recent member-visible
-    /// photos, newest first. Member-only content stays member-only  · 
-    /// drafts, pending photos and restricted audiences never leak into the
-    /// feed. Payloads stay small: photo thumbnails only under ~200 KB.
+    /// Aggregated activity feed across the caller's shells: newest news, upcoming events, recent member-visible photos.
+    /// Restricted content never leaks; photo thumbnails stay under ~200 KB.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityFeedDto> GroupGetCommunityFeed()
@@ -2777,10 +2736,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Followed non-member shells contribute exactly the event slice the
-    /// community preview shows strangers: published + flagged Public.
-    /// Member-only events, news, photos, comments and RSVPs never leak to
-    /// followers - following is a bookmark, not membership.
+    /// Followed non-member shells contribute only the public event slice (published + Public-flagged);
+    /// member-only content never leaks - following is a bookmark, not membership.
     /// </summary>
     private async Task<List<SyncshellCommunityFeedItemDto>> CollectFollowedFeedEventsAsync(
         List<string> followedGids,
@@ -2798,8 +2755,8 @@ public partial class SpheneHub
                     && e.PublishStatus == (int)ContentPublishStatus.Published
                     && e.Visibility == (int)EventVisibility.Public),
             cursor, SyncshellFeedItemKind.Event, e => e.StartUtc, e => e.Id);
-        // v2 pages the same newest-first order the merged feed applies; v1
-        // keeps its soonest-first window - the caps mean different things.
+        // v2 pages the same newest-first order the merged feed applies.V1 keeps its soonest-first window -
+        // the caps mean different things.
         var ordered = pagedTake.HasValue
             ? eventQuery.OrderByDescending(e => e.StartUtc).ThenByDescending(e => e.Id)
             : eventQuery.OrderBy(e => e.StartUtc);
@@ -2823,12 +2780,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Collects the raw feed rows: published news, upcoming events and
-    /// member-audience photos, capped per kind. Restricted audiences resolve
-    /// per viewer in <c>GroupGetCommunity</c> and never enter the feed.
-    /// Feed v2 passes <paramref name="cursor"/> + <paramref name="pagedTake"/>:
-    /// the keyset then applies at candidate selection (the v1 cap would hide
-    /// every older row) and each kind pages in merged-feed order.
+    /// Collects raw feed rows (news, upcoming events, member-audience photos), capped per kind;
+    /// restricted audiences resolve per viewer and never enter the feed.
+    /// v2 passes the cursor so the keyset applies at candidate selection.
     /// </summary>
     private async Task<List<SyncshellCommunityFeedItemDto>> CollectCommunityFeedItems(
         List<string> gids,
@@ -2868,8 +2822,8 @@ public partial class SpheneHub
                 .Where(e => gids.Contains(e.GroupGID) && e.StartUtc >= cutoff
                     && e.PublishStatus == (int)ContentPublishStatus.Published),
             cursor, SyncshellFeedItemKind.Event, e => e.StartUtc, e => e.Id);
-        // v2 pages the same newest-first order the merged feed applies; v1
-        // keeps its soonest-first window - the caps mean different things.
+        // v2 pages the same newest-first order the merged feed applies.V1 keeps its soonest-first window -
+        // the caps mean different things.
         var orderedEvents = pagedTake.HasValue
             ? eventQuery.OrderByDescending(e => e.StartUtc).ThenByDescending(e => e.Id)
             : eventQuery.OrderBy(e => e.StartUtc);
@@ -2943,11 +2897,7 @@ public partial class SpheneHub
         return items;
     }
 
-    /// <summary>
-    /// Public read of a listed community page - no membership required. Falls
-    /// back to the member-gated payload when the caller is in the syncshell so
-    /// members browsing the directory still see their own unlisted page.
-    /// </summary>
+    /// <summary>Public read of a listed community page; members fall back to the member-gated payload so they still see their own unlisted page.</summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityDto?> GroupGetPublicCommunity(GroupDto dto)
     {
@@ -2975,8 +2925,8 @@ public partial class SpheneHub
             .ToListAsync()
             .ConfigureAwait(false);
 
-        // Pending/scheduled/draft items never leave the staff surface - the
-        // public read shows visible posts; a member still sees their own.
+        // Pending/scheduled/draft items never leave the staff surface -
+        // the public read shows visible posts.A member still sees their own.
         var news = await DbContext.SyncshellCommunityNews
             .Where(n => n.GroupGID == dto.Group.GID
                 && (n.Status == (int)ContentPublishStatus.Published
@@ -3003,9 +2953,8 @@ public partial class SpheneHub
             .ToListAsync()
             .ConfigureAwait(false);
 
-        // Restricted audiences never leave the member surface: anonymous
-        // directory visitors get Everyone-only, members the same set the
-        // member-facing read would give them.
+        // Restricted audiences never leave the member surface: anonymous visitors get Everyone-only,
+        // members the same set the member-facing read would give them.
         if (groupPair == null)
         {
             gallery = gallery.Where(g => g.Audience == 0).ToList();
@@ -3105,9 +3054,8 @@ public partial class SpheneHub
         entity.Body = dto.Body;
         entity.IsPinned = dto.IsPinned;
 
-        // Staff writes carry full authority: an explicit StatusIntent goes
-        // through the transition matrix; a legacy IsDraft write stays a plain
-        // draft/publish switch so old clients behave exactly as before.
+        // Staff writes carry full authority:
+        // an explicit StatusIntent goes through the transition matrix.A legacy IsDraft write stays a plain draft/publish switch.
         var prevStatus = (ContentPublishStatus)entity.Status;
         var intent = dto.StatusIntent.HasValue
             ? (ContentPublishStatus)dto.StatusIntent.Value
@@ -3212,12 +3160,7 @@ public partial class SpheneHub
         return MapGallery(entity, likeCount, liked);
     }
 
-    /// <summary>
-    /// Single-image read for viewers that initially received only a compact
-    /// feed representation. Access mirrors the member gallery surface:
-    /// membership or staff affiliation is required, hidden review states and
-    /// audiences never leak their payload.
-    /// </summary>
+    /// <summary>Single-image read for viewers holding only a compact feed representation; access mirrors the member gallery surface.</summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellGalleryImageDto?> GroupGetCommunityGalleryImage(
         SyncshellGalleryImageRequestDto dto)
@@ -3249,8 +3192,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Toggles the caller's like on a gallery image - members only; returns
-    /// the resulting liked-state + total so the client can patch its copy.
+    /// Toggles the caller's like on a gallery image - members only;
+    /// returns the resulting liked-state + total so the client can patch its copy.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellGalleryImageLikeDto?> GroupToggleCommunityGalleryImageLike(
@@ -3457,11 +3400,10 @@ public partial class SpheneHub
         return true;
     }
 
-    /// <summary>Self-revocation: a member leaving the shell by choice drops
-    /// their staff affiliation along with membership. Area-bound auto-leave
-    /// intentionally keeps the assignment (staff retain administrative
-    /// access outside bounds) - this endpoint is only for explicit leaves.
-    /// Idempotent; no rights check beyond being the assignee.</summary>
+    /// <summary>
+    /// Self-revocation of staff affiliation on explicit leave. Area-bound auto-leave keeps the assignment;
+    /// this endpoint is only for chosen leaves. Idempotent.
+    /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupRevokeOwnStaffAffiliation(GroupDto dto)
     {
@@ -3487,11 +3429,8 @@ public partial class SpheneHub
 
         if (!await CanManageStaffRoles(dto.Group.GID).ConfigureAwait(false)) return false;
 
-        // Jobs can only be handed to actual members of the syncshell - the
-        // owner counts implicitly even when they carry no pair row. Clearing
-        // a non-member's rows stays legal: the assignment is an
-        // administrative record, not membership, and cleanup must never be
-        // blocked - otherwise departed staff become unremovable.
+        // Jobs can only be handed to actual members (the owner counts implicitly). Clearing a non-member's rows stays legal -
+        // the assignment is an administrative record and cleanup must never be blocked.
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID, dto.UserUID).ConfigureAwait(false);
         if (!isMember)
         {
@@ -3575,16 +3514,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Fans a community-change notice out to all group members so connected
-    /// clients can invalidate the affected shell's cached DTO. Member-scoped -
-    /// public pages never push to non-members.
-    /// </summary>
-    /// <summary>
-    /// Keeps a user's group list in step with their staff affiliation: a newly
-    /// assigned member gets the shell's full info pushed (it appears without
-    /// waiting for the next <see cref="GroupsGetAll"/>), a demoted user gets
-    /// their community view invalidated - the follow-up fetch then returns
-    /// member or preview data as appropriate.
+    /// Fans a community-change notice to group members for cache invalidation (member-scoped, never to non-members).
+    /// Also keeps the group list in step with staff affiliation: new assignees get full info pushed,
+    /// demoted users get their view invalidated.
     /// </summary>
     private async Task PushStaffAffiliationChangedAsync(string gid, string uid)
     {
@@ -3625,8 +3557,7 @@ public partial class SpheneHub
         var memberUids = await DbContext.GroupPairs.AsNoTracking()
             .Where(p => p.GroupGID == gid).Select(p => p.GroupUserUID).ToListAsync().ConfigureAwait(false);
         // Assigned staff without a live pair still administer the community -
-        // they stay in the notification audience so their cached view tracks
-        // changes (demoted staff drop out once the assignment row is gone).
+        // they stay in the notification audience so their cached view tracks changes.
         var staffUids = await DbContext.SyncshellCommunityStaffAssignments.AsNoTracking()
             .Where(a => a.GroupGID == gid).Select(a => a.UserUID).ToListAsync().ConfigureAwait(false);
         var audience = memberUids.Union(staffUids, StringComparer.Ordinal).ToList();
@@ -3696,9 +3627,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Audience check shared by the member and public community reads - staff
-    /// and the uploader always see an item; everyone else follows the
-    /// audience tier and the SelectedMembers allow-list.
+    /// Audience check shared by member and public community reads: staff + uploader always see an item;
+    /// everyone else follows the audience tier and allow-list.
     /// </summary>
     private bool GalleryAudienceVisible(int audience, string? allowedUidsJson,
         bool isStaff, string? uploaderUid)

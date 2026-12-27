@@ -10,9 +10,8 @@ namespace SpheneServer.Hubs;
 public partial class SpheneHub
 {
     /// <summary>
-    /// One page of published announcements for the news surface · pinned
-    /// first, then newest. Drafts and soft-deleted rows never leave the
-    /// server.
+    /// One page of published announcements for the news surface · pinned first, then newest.
+    /// Drafts and soft-deleted rows never leave the server.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<List<AnnouncementDto>> GetAnnouncements(int skip = 0, int take = 20)
@@ -23,8 +22,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Staff view of every live announcement · drafts included so the
-    /// in-plugin editor can manage them. Non-staff callers get an empty list.
+    /// Staff view of every live announcement · drafts included so the in-plugin editor can manage them.
+    /// Non-staff callers get an empty list.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<List<AnnouncementDto>> AdminGetAnnouncements(int skip = 0, int take = 50)
@@ -40,10 +39,7 @@ public partial class SpheneHub
         return [.. page];
     }
 
-    /// <summary>
-    /// Staff-only create · returns the new id, or null when the caller is not
-    /// staff or the payload fails validation.
-    /// </summary>
+    /// <summary>Staff-only create · returns the new id, or null when the caller is not staff or the payload fails validation.</summary>
     [Authorize(Policy = "Identified")]
     public async Task<long?> AdminCreateAnnouncement(AnnouncementUpsertDto dto)
     {

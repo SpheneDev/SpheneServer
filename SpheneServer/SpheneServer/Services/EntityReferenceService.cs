@@ -8,14 +8,8 @@ using SpheneShared.Data;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Single server-side parse+resolve point for entity reference tokens inside
-/// community markdown (<c>@uid</c>, <c>#gid</c>, <c>event:{id}</c>,
-/// <c>post:{id}</c>, <c>blog:{uid}:{id}</c>, <c>announcement:{id}</c>).
-///
-/// The client NEVER decides mention semantics or reference visibility:
-/// resolution happens here with the caller's rights - private, draft or
-/// foreign-group targets resolve to a generic "unavailable" card so no
-/// existence or content information leaks.
+/// Single server-side parse+resolve point for reference tokens in community markdown.
+/// Resolution uses the caller's rights - invisible targets resolve to generic "unavailable" cards, no existence leak.
 /// </summary>
 public sealed partial class EntityReferenceService
 {
@@ -45,8 +39,8 @@ public sealed partial class EntityReferenceService
     private static partial Regex StructuredTokenRegex();
 
     /// <summary>
-    /// Scans a markdown body for reference tokens, skipping fenced code
-    /// blocks and inline code spans. Returns distinct tokens, order-stable.
+    /// Scans a markdown body for reference tokens, skipping fenced code blocks and inline code spans.
+    /// Returns distinct tokens, order-stable.
     /// </summary>
     public static List<RefToken> ParseTokens(string? body)
     {
@@ -96,8 +90,8 @@ public sealed partial class EntityReferenceService
             .Distinct(StringComparer.Ordinal).ToList();
 
     /// <summary>
-    /// Masks fenced code blocks and inline code spans so tokens inside them
-    /// never resolve - referencing syntax in code samples stays inert.
+    /// Masks fenced code blocks and inline code spans so tokens inside them never resolve -
+    /// referencing syntax in code samples stays inert.
     /// </summary>
     private static string StripCode(string body)
     {
@@ -130,10 +124,9 @@ public sealed partial class EntityReferenceService
     }
 
     /// <summary>
-    /// Batch-resolves tokens for a caller. <paramref name="canViewGroup"/>
-    /// supplies the caller's membership/staff check per GID -
-    /// <paramref name="canViewBlog"/> the profile-visibility check per owner UID.
-    /// Unresolvable or invisible targets return a kind-only placeholder card.
+    /// Batch-resolves tokens for a caller;
+    /// <paramref name="canViewGroup"/>/<paramref name="canViewBlog"/> supply the per-target checks.
+    /// Invisible targets return kind-only placeholders.
     /// </summary>
     public async Task<List<EntityCardDto>> ResolveAsync(string callerUid,
         IEnumerable<string> tokens,

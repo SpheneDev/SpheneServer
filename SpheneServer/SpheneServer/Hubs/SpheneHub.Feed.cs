@@ -12,31 +12,18 @@ using System.Text;
 namespace SpheneServer.Hubs;
 
 /// <summary>
-/// Community feed v2 - keyset-paged aggregation across content the caller
-/// belongs to (news/events/photos) plus honest activity on the caller's own
-/// content (comments, reactions, RSVPs) and blogs by related authors.
-///
-/// Cursor contract: items order by <c>(TimestampUtc DESC, Kind ASC,
-/// ItemId DESC, ActorUid ASC)</c> and the opaque cursor encodes exactly that
-/// tuple, so identical timestamps can neither drop nor duplicate rows.
-/// Every source applies the keyset already at candidate selection - base
-/// sources (news/events/photos) via <see cref="ApplyFeedKeyset{T}"/>, activity
-/// sources via their <c>ts &lt;= cursor.ts</c> overfetch - so a fixed-size
-/// preselection can never hide rows the cursor would admit.
-///
-/// Honest-activity rule (Phase-5 review): reaction rows are state-based -
-/// a remove+re-add re-timestamps; a removed row leaves no trace. Feed
-/// reaction items mean "reacted recently", never a history. RSVP items use
-/// <c>CreatedAt</c> (first response) and <c>PromotedAt</c> only - status
-/// flips are not reconstructable and are never synthesized.
+/// Community feed v2 - keyset-paged aggregation across member content plus honest activity on the caller's own content.
+/// Opaque cursor <c>(TimestampUtc, Kind, ItemId, ActorUid)</c>; each source applies the keyset at selection.
+/// Reactions are state-based; reactions/comments on own content feed the owner's tab only.
 /// </summary>
 public partial class SpheneHub
 {
     private const int FeedPageSizeMax = 30;
 
-    /// <summary>Keyset-paged community feed - see class remarks for the
-    /// cursor + honesty contract. The v1 <c>GroupGetCommunityFeed</c> stays
-    /// for older clients; both share <see cref="CollectCommunityFeedItems"/>.</summary>
+    /// <summary>
+    /// Keyset-paged community feed - see class remarks for the cursor + honesty contract.
+    /// v1 <c>GroupGetCommunityFeed</c> stays for older clients; both share <see cref="CollectCommunityFeedItems"/>.
+    /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityFeedPageDto> GroupGetCommunityFeedPage(FeedPageRequestDto dto)
     {
@@ -68,9 +55,8 @@ public partial class SpheneHub
                 .ToDictionaryAsync(g => g.GID, g => g.Alias)
                 .ConfigureAwait(false);
 
-            // v2 applies the cursor inside the candidate queries - the v1
-            // twelve-per-kind preselection would hide every older row beyond
-            // it, no matter how far the cursor paged.
+            // v2 applies the cursor inside the candidate queries - the v1 twelve-per-kind preselection would hide every older row,
+            // no matter how far the cursor paged.
             var baseItems = (await CollectCommunityFeedItems(gids, accents, aliases,
                     cursor, perSource).ConfigureAwait(false))
                 .Concat(await CollectFollowedFeedEventsAsync(followed, accents, aliases,
@@ -98,9 +84,8 @@ public partial class SpheneHub
                 .ConfigureAwait(false);
         }
 
-        // Blog origin rule (E1): author must be a mutual pair or shell
-        // co-member - `GetAllPairedUnpausedUsers` covers both; scope and
-        // block checks apply on top.
+        // Blog origin rule (E1): author must be a mutual pair or shell co-member -
+        // GetAllPairedUnpausedUsers covers both. Scope and block checks apply on top.
         await CollectFeedBlogsAsync(gids, cursor, perSource, items).ConfigureAwait(false);
 
         // Full tuple predicate, deterministic order, page trim - take+1
@@ -125,13 +110,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// The earliest eligible upcoming community event across member and
-    /// followed shells - resolved independently of the feed's newest-first
-    /// paging so the "Upcoming event" tile can't pick a later event that
-    /// happens to sit on page one. Same visibility rules the feed's event
-    /// slice uses (member shells: all published; followed shells: public
-    /// only) - but strictly future, the tile's previous `&gt; now` filter,
-    /// and cancelled events never qualify for a "next" slot.
+    /// Earliest eligible upcoming event across member+followed shells,
+    /// resolved independently of feed paging so the tile cannot pick a later page-one event. Feed visibility rules,
+    /// strictly future, never cancelled.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityFeedItemDto?> GroupGetNextCommunityEvent()
@@ -177,13 +158,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Profile activity tab - items the *target* authored that the caller
-    /// may see: their blogs (post-level ACL), their published news/events in
-    /// caller-shared shells, and their visible comments/reactions on hosts
-    /// the caller can access. Gate chain: UserBlock either direction →
-    /// profile flags (blog rows only - community content isn't profile
-    /// content) → per-target host ACL on every row. An inaccessible profile
-    /// and empty activity share the same empty page.
+    /// Profile activity tab - target-authored items the caller may see. Gate chain: UserBlock, profile flags (blogs only),
+    /// per-row host ACL. Inaccessible profile and empty activity share one empty page.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityFeedPageDto> UserGetProfileActivity(
@@ -213,11 +189,9 @@ public partial class SpheneHub
         var related = new HashSet<string>(await GetAllPairedUnpausedUsers()
             .ConfigureAwait(false), StringComparer.Ordinal);
 
-        // Self bypasses the profile gate - BlogTargetAclAsync returns before
-        // the profile check, so own blogs always show on the own profile.
-        // Strangers additionally need an opted-in profile whose Chronicles
-        // section sits at the Everyone tier - otherwise profile activity
-        // would leak public-scope posts of a non-public profile.
+        // Self bypasses the profile gate -
+        // own blogs always show on the own profile. Strangers additionally need an opted-in profile whose Chronicles section sits
+        // at the Everyone tier.
         var blogPublic = profile is { PublicProfileOptIn: true }
             && ProfileAudience.GetTier(profile.ProfileVisibility,
                 profile.ProfileAudience, ProfileVisibility.HideBlog)
@@ -270,9 +244,8 @@ public partial class SpheneHub
     {
         if (profileSealed) return;
         var pairsVisible = isSelf || related.Contains(targetUid);
-        // Publication + scope go into SQL before the take - a window full of
-        // drafts or scope-blocked posts must not starve the eligible rows
-        // behind it (PublishingService.IsVisible semantics, inlined).
+        // Publication + scope go into SQL before the take -
+        // a window full of drafts or scope-blocked posts must not starve the eligible rows behind it.
         var q = DbContext.UserProfileBlogPosts.AsNoTracking()
             .Where(b => b.UserUID == targetUid
                 && (b.Status == (int)ContentPublishStatus.Published
@@ -347,14 +320,9 @@ public partial class SpheneHub
         }
     }
 
-    /// <summary>Target's visible comments + reactions on hosts the caller
-    /// can access - host ACL resolved per row (news/event: shared gid +
-    /// published; blog: post-level gates against the *post's* owner).
-    /// Same keyset contract as the feed collectors: the full tuple
-    /// predicate runs before the take, never after it. The host ACL spans
-    /// three tables plus per-owner blog gates and stays in memory, so each
-    /// source keeps scanning deterministic batches until the page is full
-    /// or exhausted - a window of inaccessible hosts can't end paging early.
+    /// <summary>
+    /// Target's visible comments + reactions on caller-accessible hosts, ACL per row. Keyset predicate runs before the take;
+    /// ACL scans deterministic batches until the page fills so a window of inaccessible hosts never ends paging early.
     /// </summary>
     private async Task CollectProfileInteractionsAsync(string targetUid,
         HashSet<string> gids, HashSet<string> related, HashSet<string> callerBlocked,
@@ -374,8 +342,8 @@ public partial class SpheneHub
             comments.Select(c => (c.TargetKind, c.TargetId))
                 .Concat(reactions.Select(r => (r.TargetKind, r.TargetId))))
             .ConfigureAwait(false);
-        // Comments can only target News/Event/Blog; only reactions may carry
-        // a comment target - resolve those to the comment's host post.
+        // Comments can only target News/Event/Blog. Only reactions may carry a comment target -
+        // resolve those to the comment's host post.
         var commentHosts = await ResolveFeedCommentHostsAsync(
             reactions.Where(r => r.TargetKind == (int)ReactionTargetKind.Comment)
                 .Select(r => r.TargetId)).ConfigureAwait(false);
@@ -412,10 +380,10 @@ public partial class SpheneHub
         }
     }
 
-    /// <summary>Batched scan of the target's comments - ACL-filters each
-    /// batch against its own hosts and advances the scan cursor to the
-    /// last row's emitted tuple until <paramref name="perSource"/> eligible
-    /// rows collected or the table ran out.</summary>
+    /// <summary>
+    /// Batched scan of the target's comments -
+    /// ACL-filters each batch and advances the scan cursor until <paramref name="perSource"/> eligible rows or exhaustion.
+    /// </summary>
     private async Task<List<ProfileCommentRow>> ScanProfileCommentsAsync(
         string targetUid, HashSet<string> gids, HashSet<string> related,
         HashSet<string> callerBlocked, FeedCursor? cursor, int perSource, DateTime now)
@@ -455,9 +423,7 @@ public partial class SpheneHub
         return collected;
     }
 
-    /// <summary>Batched scan of the target's reactions - resolves each
-    /// comment target to its host post BEFORE the ACL check, so a reaction
-    /// on an otherwise-unreferenced host still gets judged.</summary>
+    /// <summary>Batched scan of the target's reactions - resolves each comment target to its host post before the ACL check.</summary>
     private async Task<List<ProfileReactionRow>> ScanProfileReactionsAsync(
         string targetUid, HashSet<string> gids, HashSet<string> related,
         HashSet<string> callerBlocked, FeedCursor? cursor, int perSource, DateTime now)
@@ -531,10 +497,10 @@ public partial class SpheneHub
         string? GroupGID, string? OwnerUid, int Kind, DateTime CreatedAt, long EffId,
         string EmojiSeq = "");
 
-    /// <summary>Hosts visible to the caller - the per-target ACL the review
-    /// requires on every activity row: news/event must be published and live
-    /// in a caller-shared shell; blogs must pass the post-level gates
-    /// (status, scope vs caller, owner block/flags).</summary>
+    /// <summary>
+    /// Hosts visible to the caller: news/event must be published in a caller-shared shell;
+    /// blogs must pass post-level gates (status, scope, owner block/flags).
+    /// </summary>
     private async Task<HashSet<(int, long)>> VisibleHostsForCallerAsync(
         IEnumerable<(int Kind, long Id)> targets, HashSet<string> gids,
         HashSet<string> related, HashSet<string> callerBlocked, DateTime now)
@@ -587,14 +553,12 @@ public partial class SpheneHub
         return visible;
     }
 
-    // ------------------------------------------------------------------
     //  Activity sources - honest timestamps only (see class remarks)
-    // ------------------------------------------------------------------
 
-    /// <summary>Comments + replies on content the caller authored. The
-    /// emitted item id is the TARGET post, not the comment - several rows
-    /// can share (ts, target, actor) only via distinct comments, so the
-    /// keyset binds the actor leg and the row key disambiguates the rest.</summary>
+    /// <summary>
+    /// Comments + replies on caller-authored content. The emitted item id is the target post, not the comment -
+    /// the keyset binds the actor leg, the row key disambiguates the rest.
+    /// </summary>
     private async Task CollectFeedCommentsAsync(List<string> gids,
         Dictionary<string, string> accents, Dictionary<string, string> aliases,
         FeedCursor? cursor, int perSource, List<SyncshellCommunityFeedItemDto> sink)
@@ -642,10 +606,10 @@ public partial class SpheneHub
         }
     }
 
-    /// <summary>Reactions on content the caller authored (posts + comments).
-    /// The emitted item id is the resolved HOST post - comment-target
-    /// reactions page on the comment's post, which the keyset computes
-    /// through a left join so selection order matches the emitted tuple.</summary>
+    /// <summary>
+    /// Reactions on caller-authored content. Item id = resolved host post;
+    /// comment-target reactions page on the comment's post via a left join so selection order matches the emitted tuple.
+    /// </summary>
     private async Task CollectFeedReactionsAsync(List<string> gids,
         Dictionary<string, string> accents, Dictionary<string, string> aliases,
         FeedCursor? cursor, int perSource, List<SyncshellCommunityFeedItemDto> sink)
@@ -725,10 +689,10 @@ public partial class SpheneHub
         }
     }
 
-    /// <summary>First-RSVP + promotion activity on events the caller authored.
-    /// One participant row can emit two activity rows at distinct timestamps,
-    /// so each leg pages through its own keyset window instead of a shared
-    /// boundary - a dense same-tick window can't starve either leg.</summary>
+    /// <summary>
+    /// First-RSVP + promotion activity on caller-authored events. One participant row can emit two activity rows,
+    /// so each leg pages through its own keyset window - a dense same-tick window cannot starve either leg.
+    /// </summary>
     private async Task CollectFeedRsvpsAsync(List<string> gids,
         Dictionary<string, string> accents, Dictionary<string, string> aliases,
         FeedCursor? cursor, int perSource, List<SyncshellCommunityFeedItemDto> sink)
@@ -801,11 +765,9 @@ public partial class SpheneHub
             .Select(b => b.UserUID == UserUID ? b.BlockedUserUID : b.UserUID)
             .ToListAsync().ConfigureAwait(false), StringComparer.Ordinal);
 
-        // Mirrors BlogTargetAclAsync exactly: authors need a *valid* profile
-        // row - missing, disabled, flagged or HideBlog profiles never leak.
-        // The ACL's "Pairs" check resolves to `related` itself (mutual pairs
-        // ∪ unpaused co-members), so Public and Pairs posts admit the same
-        // related audience here.
+        // Mirrors BlogTargetAclAsync exactly:
+        // missing, disabled, flagged or HideBlog profiles never leak. The ACL's "Pairs" check resolves to `related` itself, so
+        // Public and Pairs posts admit the same related audience here.
         var validProfiles = new HashSet<string>(await DbContext.UserProfileData.AsNoTracking()
             .Where(p => related.Contains(p.UserUID)
                 && !p.ProfileDisabled && !p.FlaggedForReport
@@ -814,9 +776,8 @@ public partial class SpheneHub
             StringComparer.Ordinal);
 
         var now = DateTime.UtcNow;
-        // Author eligibility + publication go into SQL before the take -
-        // drafts, blocked or profile-hidden authors can't fill the window
-        // and starve the eligible rows behind it.
+        // Author eligibility + publication go into SQL before the take - drafts,
+        // blocked or profile-hidden authors can't starve the eligible rows behind them.
         var q = ApplyFeedKeyset(DbContext.UserProfileBlogPosts.AsNoTracking()
             .Where(b => related.Contains(b.UserUID)
                 && b.VisibilityScope != (int)BlogVisibilityScope.Private
@@ -845,21 +806,17 @@ public partial class SpheneHub
         }
     }
 
-    // ------------------------------------------------------------------
     //  Cursor + helpers
-    // ------------------------------------------------------------------
 
-    /// <summary>Stamps engagement counters onto the emitted page's content
-    /// rows - reactions for News/Event/Blog and comments for News/Event via
-    /// one grouped query per kind; blog comment totals come from the
-    /// denormalized post column the profile surfaces already show (and the
-    /// collectors stamp it). Activity/photo rows keep nulls, so the client
-    /// never renders a strip of zeros.</summary>
+    /// <summary>
+    /// Stamps engagement counters onto the page's content rows -
+    /// one grouped query per kind for reactions (News/Event/Blog) and comments (News/Event);
+    /// blog totals come from the denormalized post column. Activity/photo rows keep nulls.
+    /// </summary>
     private async Task<List<SyncshellCommunityFeedItemDto>> FillFeedEngagementAsync(
         List<SyncshellCommunityFeedItemDto> page)
     {
-        // Feed kind → comment/reaction target kind (the two enums share
-        // ordinals for News/Event/Blog; Photo carries no thread).
+        // Feed kind → comment/reaction target kind (the two enums share ordinals for News/Event/Blog; Photo carries no thread).
         static int TargetOf(SyncshellFeedItemKind kind) => kind switch
         {
             SyncshellFeedItemKind.News => (int)CommentTargetKind.News,
@@ -881,10 +838,9 @@ public partial class SpheneHub
         {
             var ids = page.Where(i => TargetOf(i.Kind) == tk)
                 .Select(i => i.ItemId ?? i.Id).ToList();
-            // Aggregated in memory: thumbs variants (prefix match - the skin
-            // tone modifier follows the base glyph) count as likes and are
-            // excluded from the per-emoji chips; everything else groups by
-            // its exact sequence, most-reacted first.
+            // Aggregated in memory: thumbs variants (prefix match -
+            // the skin-tone modifier follows the base glyph) count as likes. Everything else groups by its exact sequence,
+            // most-reacted first.
             var rows = await DbContext.CommunityReactions.AsNoTracking()
                 .Where(r => r.TargetKind == tk && ids.Contains(r.TargetId))
                 .Select(r => new { r.TargetId, r.EmojiSeq, r.Kind, r.UserUID })
@@ -1008,9 +964,7 @@ public partial class SpheneHub
                 : u.Alias ?? string.Empty, StringComparer.Ordinal);
     }
 
-    /// <summary>Deep-link tab for a comment/reaction target - News/Event map
-    /// to their tabs; blog and comment-on-comment items carry no section
-    /// (blog nav resolves to the author's profile client-side).</summary>
+    /// <summary>Deep-link tab for a comment/reaction target - News/Event map to their tabs; blog and comment-on-comment items carry no section.</summary>
     private static SyncshellCommunitySection? SectionOf(int targetKind) => targetKind switch
     {
         (int)CommentTargetKind.News => SyncshellCommunitySection.News,
@@ -1030,11 +984,11 @@ public partial class SpheneHub
             : Utils.MarkdownText.TruncateGraphemeSafe(plain, 140).TrimEnd() + "...";
     }
 
-    /// <summary>Opaque cursor: base64url of
-    /// "tsTicks:kind:itemId:actorUid:rowKey" - the row key keeps rows whose
-    /// shared tuple fields all match distinct across a page boundary.
-    /// <see cref="SyncshellCommunityFeedItemDto.FeedRowKey"/> uses ';'
-    /// separators so the ':' split stays unambiguous.</summary>
+    /// <summary>
+    /// Opaque cursor: base64url of "tsTicks:kind:itemId:actorUid:rowKey";
+    /// the row key keeps shared-tuple rows distinct across a boundary (FeedRowKey uses ';' so the ':' split stays
+    /// unambiguous).
+    /// </summary>
     private static string EncodeFeedCursor(SyncshellCommunityFeedItemDto item)
     {
         var raw = $"{item.TimestampUtc.Ticks}:{(int)item.Kind}:{item.ItemId ?? item.Id}:{item.ActorUid}:{item.FeedRowKey}";
@@ -1062,13 +1016,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Restricts one source query to rows strictly after the cursor in the
-    /// shared <c>(ts DESC, kind ASC, id DESC)</c> feed order - applied at
-    /// candidate selection so the per-source <c>Take</c> can't starve older
-    /// rows behind a fixed preselection. The kind leg collapses into a single
-    /// id bound: a source ordered after the cursor's kind admits every row at
-    /// the boundary tick, the cursor's own kind admits ids below its anchor,
-    /// and earlier kinds admit only older ticks.
+    /// Restricts a source to rows strictly after the cursor in <c>(ts DESC, kind ASC,
+    /// id DESC)</c> order at candidate selection, so per-source Take cannot starve older rows.
+    /// The kind leg collapses into one id bound.
     /// </summary>
     private static IQueryable<T> ApplyFeedKeyset<T>(IQueryable<T> query,
         FeedCursor? cursor, SyncshellFeedItemKind kind,
@@ -1090,9 +1040,10 @@ public partial class SpheneHub
         return query.Where(Expression.Lambda<Func<T, bool>>(pred, param));
     }
 
-    /// <summary>Splits a reaction row key back into its composite-PK
-    /// segments - emitted as "targetKind;targetId;kind" with fixed-width
-    /// zero padding, so plain parses restore the cursor's last leg.</summary>
+    /// <summary>
+    /// Splits a reaction row key into its composite-PK segments ("targetKind;targetId;kind",
+    /// fixed-width padded) for the cursor's last leg.
+    /// </summary>
     private static (int Tk, long Tid, int Rk) ParseRowKeyTail(FeedCursor? cursor)
     {
         var segs = (cursor?.RowKey ?? string.Empty).Split(';');
@@ -1114,12 +1065,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Keyset variant for activity sources whose remaining tuple legs vary
-    /// per row. <paramref name="tail"/> builds the exact continuation
-    /// predicate applied when <c>id == bound</c> - actor, then the row
-    /// discriminator - so the candidate window can never fill up with rows
-    /// the cursor already delivered. Semantics must match
-    /// <see cref="CursorAdmits"/> leg for leg.
+    /// Keyset variant for activity sources whose remaining tuple legs vary.
+    /// <paramref name="tail"/> builds the continuation predicate at <c>id == bound</c>;
+    /// semantics must match <see cref="CursorAdmits"/> leg for leg.
     /// </summary>
     private static IQueryable<T> ApplyFeedKeyset<T>(IQueryable<T> query,
         FeedCursor? cursor, SyncshellFeedItemKind kind,

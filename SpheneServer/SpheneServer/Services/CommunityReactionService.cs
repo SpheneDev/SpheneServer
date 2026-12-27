@@ -5,17 +5,9 @@ using SpheneShared.Models;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// State-based reaction writes - the contract is
-/// <c>SetReaction(emoji, Set=true/false)</c>, never a toggle. The composite PK
-/// (target_kind, target_id, user_uid, emoji_seq) is the uniqueness authority:
-///
-///   • Set   → INSERT … ON CONFLICT DO NOTHING - concurrent or repeated
-///             calls can never duplicate or erase an existing reaction.
-///   • Remove → DELETE - harmless when the row is already absent.
-///
-/// <see cref="ReactionOutcome.Inserted"/> tells the hub whether THIS call
-/// performed the insert - reaction notifications fire only on a real
-/// 0→1 transition, never on redundant re-sets.
+/// State-based reaction writes - <c>SetReaction(emoji, Set)</c>,
+/// never a toggle. Composite PK is the uniqueness authority (idempotent insert/delete);
+/// <see cref="ReactionOutcome.Inserted"/> tells the hub to notify only on a real 0-to-1 transition.
 /// </summary>
 public static class CommunityReactionService
 {
@@ -83,10 +75,10 @@ public static class CommunityReactionService
         return new(true, Removed: true);
     }
 
-    /// <summary>Aggregate counts per emoji + the viewer's own emojis for one
-    /// target - GROUP BY read, no denormalized counters to drift. The
-    /// int-keyed legacy maps aggregate reverse-mappable glyphs so pre-emoji
-    /// clients keep reading coherent counts.</summary>
+    /// <summary>
+    /// Per-emoji counts + the viewer's own emojis for one target - GROUP BY read, no denormalized counters.
+    /// Legacy int-keyed maps aggregate reverse-mappable glyphs.
+    /// </summary>
     public static async Task<(Dictionary<string, int> EmojiCounts, List<string> ViewerEmojis,
         Dictionary<int, int> Counts, List<int> ViewerKinds, int Total)>
         SummaryAsync(SpheneDbContext db, int targetKind, long targetId, string viewerUid)

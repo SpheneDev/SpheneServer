@@ -6,19 +6,9 @@ using SpheneShared.Models;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Transactional RSVP/capacity state machine for
-/// <see cref="SyncshellCommunityEvent"/> - the single write path for
-/// participant rows and the denormalized seat counters.
-///
-/// Concurrency: on relational providers the event row is locked
-/// (<c>FOR UPDATE</c>) inside a transaction, so two parallel
-/// <see cref="ApplyRsvpAsync"/> calls for the last free seat serialize -
-/// the loser deterministically lands on the waitlist instead of
-/// overbooking. Non-relational test providers skip the lock (callers run
-/// sequentially there anyway); the state machine itself is identical.
-///
-/// Waitlist ordering uses monotonic <see cref="SyncshellCommunityEventParticipant.WaitlistPosition"/>
-/// tickets - never renumbered - so promotion is stable FIFO.
+/// Transactional RSVP/capacity state machine - the single write path for participant rows and seat counters.
+/// The event row is locked FOR UPDATE so a lost race lands on the waitlist,
+/// which uses monotonic <see cref="SyncshellCommunityEventParticipant.WaitlistPosition"/> tickets.
 /// </summary>
 public static class CommunityEventService
 {
@@ -33,13 +23,9 @@ public static class CommunityEventService
         List<string>? PromotedUids = null);
 
     /// <summary>
-    /// Applies one RSVP transition for <paramref name="uid"/> on
-    /// <paramref name="eventId"/>. <paramref name="requested"/> ==
-    /// <see cref="EventRsvpStatus.Waitlist"/> is coerced to
-    /// <see cref="EventRsvpStatus.Attending"/> (waitlist is server-assigned);
-    /// <paramref name="remove"/> withdraws the row entirely. Re-requesting
-    /// Attending while already attending or waitlisted is a no-op apart from
-    /// the note - the call is idempotent by design.
+    /// Applies one RSVP transition.
+    /// <see cref="EventRsvpStatus.Waitlist"/> requests coerce to Attending (waitlist is server-assigned);
+    /// <paramref name="remove"/> withdraws. Re-requesting Attending is a no-op apart from the note.
     /// </summary>
     public static async Task<RsvpOutcome> ApplyRsvpAsync(
         SpheneDbContext db, long eventId, string uid,
@@ -65,9 +51,8 @@ public static class CommunityEventService
     }
 
     /// <summary>
-    /// Fills free seats from the waitlist head - called after a seat frees
-    /// and by the upsert path when staff raises
-    /// <see cref="SyncshellCommunityEvent.MaxAttendees"/>.
+    /// Fills free seats from the waitlist head -
+    /// after a seat frees and when staff raise <see cref="SyncshellCommunityEvent.MaxAttendees"/>.
     /// </summary>
     /// <returns>Promoted UIDs in promotion order.</returns>
     public static List<string> FillOpenSeats(
@@ -75,7 +60,7 @@ public static class CommunityEventService
         int? maxAttendees, DateTime utcNow)
     {
         var promoted = new List<string>();
-        // Unbounded capacity → nobody has a reason to wait; promote everyone.
+        // Unbounded capacity → nobody has a reason to wait. Promote everyone.
         while (maxAttendees == null || Attending(participants) < maxAttendees.Value)
         {
             var head = participants
@@ -134,9 +119,9 @@ public static class CommunityEventService
             .SingleOrDefaultAsync(e => e.Id == eventId).ConfigureAwait(false);
         if (evt == null) return new RsvpOutcome(false, "event-not-found");
 
-        // Direct query - never the nav collection. Include on an
-        // already-tracked entity can append duplicate rows on some
-        // providers; this list is the single source of truth in here.
+        // Direct query - never the nav collection:
+        // Include on an already-tracked entity can append duplicate rows on some providers. This list is the single source of
+        // truth in here.
         var participants = await db.CommunityEventParticipants
             .Where(p => p.EventId == eventId).ToListAsync().ConfigureAwait(false);
         var row = participants.SingleOrDefault(p => p.UserUID == uid);

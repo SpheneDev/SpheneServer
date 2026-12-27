@@ -5,10 +5,8 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace SpheneShared.Models;
 
 /// <summary>
-/// A unilateral public-profile follow edge. Grants no pair, chat, mod-sync or
-/// group rights - it only feeds the caller's "Following" feed and marks the
-/// followed state on the target's public profile. Survives the target turning
-/// private; visibility is re-checked on every read.
+/// A unilateral public-profile follow edge - feeds "Following" and marks followed state only;
+/// grants no pair/chat/sync rights. Visibility re-checked on every read.
 /// </summary>
 [Table("user_follows")]
 [Index(nameof(TargetUID))]

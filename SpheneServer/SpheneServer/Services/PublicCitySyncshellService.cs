@@ -292,7 +292,6 @@ public class PublicCitySyncshellService : IHostedService
         var password = StringUtils.GenerateRandomString(16);
         var hashedPassword = StringUtils.Sha256String(password);
 
-        // Create the group
         var newGroup = new Group
         {
             GID = gid,
@@ -307,7 +306,6 @@ public class PublicCitySyncshellService : IHostedService
 
         await dbContext.Groups.AddAsync(newGroup);
 
-        // Create area-bound syncshell
         var areaBoundSyncshell = new AreaBoundSyncshell
         {
             GroupGID = gid,
@@ -338,7 +336,6 @@ public class PublicCitySyncshellService : IHostedService
 
         await dbContext.AreaBoundLocations.AddAsync(newLocationBinding);
 
-        // Create welcome page
         var welcomePage = new SyncshellWelcomePage
         {
             GroupGID = gid,
@@ -462,9 +459,9 @@ By accepting these rules, you agree to follow them while in this syncshell.";
 
     private string GetDefaultWelcomeMessage(string cityName, string worldName)
     {
-        // Markdown - the community About tab renders it through Markdig
-        // (Sphene <color> tags included); the service upgrades existing
-        // rows automatically when this template changes.
+        // Markdown -
+        // the community About tab renders it through Markdig (Sphene <color> tags included). The service upgrades existing rows
+        // automatically when this template changes.
         return $@"# Welcome to the <color=#00A3FF>{cityName}</color> Public Syncshell for <color=#FFAE00>{worldName}</color>!
 
 ## This is the official Sphene community space for **{cityName}** on **{worldName}** - we're glad to have you here!

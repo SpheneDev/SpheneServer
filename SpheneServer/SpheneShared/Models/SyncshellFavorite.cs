@@ -2,12 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace SpheneShared.Models;
 
-/// <summary>
-/// A user's bookmarked syncshell - favorites keep a listed/area-bound shell
-/// reachable from the "Followed" surface so its community page (events,
-/// news, photos) stays visible without membership. Purely a viewer-side
-/// record; the shell never learns who follows it.
-/// </summary>
+/// <summary>A user's bookmarked shell - keeps a listed/area-bound shell reachable from "Followed" without membership; viewer-side only.</summary>
 public class SyncshellFavorite
 {
     [Key]

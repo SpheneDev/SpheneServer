@@ -13,12 +13,9 @@ using SpheneShared.Models;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Single write path for durable user notifications - same role for
-/// <see cref="UserNotification"/> that <see cref="AnnouncementWriter"/> plays
-/// for announcements. Producers (membership, comments, mentions, events,
-/// reactions) never insert rows or push clients directly: they call
-/// <see cref="PushAsync"/>/<see cref="PushManyAsync"/> so validation, mute
-/// checks, dedupe and delivery stay in one place.
+/// Single write path for durable notifications -
+/// producers call <see cref="PushAsync"/>/<see cref="PushManyAsync"/> so validation, mute checks,
+/// dedupe and delivery stay in one place.
 /// </summary>
 public class NotificationWriter
 {
@@ -38,10 +35,8 @@ public class NotificationWriter
     }
 
     /// <summary>
-    /// Persists a notification for one recipient and pushes it to their
-    /// connection. Skipped (returns null) when the recipient is unknown, has
-    /// muted <paramref name="kind"/>, or an unread row with the same
-    /// <paramref name="dedupeKey"/> already exists.
+    /// Persists a notification for one recipient and pushes it; skipped (null) when the recipient is unknown,
+    /// muted <paramref name="kind"/>, or the <paramref name="dedupeKey"/> already exists unread.
     /// </summary>
     public async Task<UserNotification?> PushAsync(SpheneDbContext dbContext, string recipientUid,
         UserNotificationKind kind, string title, string? snippet = null, string? actorUid = null,

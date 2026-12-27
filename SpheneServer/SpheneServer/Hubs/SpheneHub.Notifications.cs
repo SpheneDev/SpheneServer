@@ -9,10 +9,7 @@ namespace SpheneServer.Hubs;
 
 public partial class SpheneHub
 {
-    /// <summary>
-    /// Newest-first durable notifications for the caller · reconnect sync for the
-    /// inbox. Take is clamped to a sane page size.
-    /// </summary>
+    /// <summary>Newest-first durable notifications for the caller · reconnect sync for the inbox. Take is clamped to a sane page size.</summary>
     [Authorize(Policy = "Identified")]
     public async Task<List<UserNotificationDto>> UserGetNotifications(int take = 50)
     {

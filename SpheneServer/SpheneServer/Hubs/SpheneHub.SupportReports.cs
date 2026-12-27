@@ -26,9 +26,10 @@ public partial class SpheneHub
     private int SupportReportMaxPerUserPerDay
         => Math.Clamp(_supportReportMaxPerUserPerDay, 1, 20);
 
-    /// <summary>Stores one bounded, already privacy-redacted support package.
-    /// The server treats the payload as opaque and only verifies transport
-    /// integrity metadata; decompression happens exclusively in staff clients.</summary>
+    /// <summary>
+    /// Stores one bounded, pre-redacted support package; payload is opaque - only transport integrity is verified,
+    /// decompression happens in staff clients.
+    /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SupportReportSubmitResultDto> UserSubmitSupportReport(SupportReportSubmitDto dto)
     {
@@ -134,9 +135,7 @@ public partial class SpheneHub
         return true;
     }
 
-    /// <summary>Hard-deletes one report package. This is intentionally admin-only
-    /// because the compressed payload can contain operationally sensitive client
-    /// diagnostics even after client-side pseudonymization.</summary>
+    /// <summary>Hard-deletes one report package. Admin-only because the payload can still hold operationally sensitive diagnostics.</summary>
     [Authorize(Policy = "Identified")]
     public async Task<bool> AdminDeleteSupportReport(long id)
     {

@@ -58,11 +58,10 @@ public partial class SpheneHub
         await PushBlockInvalidationAsync(blockedUid).ConfigureAwait(false);
     }
 
-    /// <summary>Tells both sides the counterpart's profile view changed: the
-    /// caller drops its warm People/profile/following caches for the target,
-    /// the target drops the same for the caller. Reuses the profile-update
-    /// push - a block alters what each side may see of the other, and an
-    /// unblock alters it back the same way.</summary>
+    /// <summary>
+    /// Tells both sides the counterpart's profile view changed so each drops warm caches for the other -
+    /// a block/unblock alters mutual visibility either way.
+    /// </summary>
     private async Task PushBlockInvalidationAsync(string otherUid)
     {
         await Clients.Caller.Client_UserUpdateProfile(new UserDto(
@@ -144,10 +143,8 @@ public partial class SpheneHub
         {
             return;
         }
-        // Downgrade guard: a recipient with active E2EE devices must never be
-        // sent plaintext - a stale or modified client cannot silently weaken
-        // new messages to them. The global flag hard-locks plaintext sends
-        // for everyone once the fleet is on sealed chat.
+        // Downgrade guard: a recipient with active E2EE devices must never be sent plaintext -
+        // a stale client cannot silently weaken messages. The global flag hard-locks plaintext once the fleet is on sealed chat.
         var recipientSealed = _requireE2EEChat
             || await DbContext.ChatDeviceKeys.AsNoTracking()
                 .AnyAsync(k => k.UserUID == toUid && k.RevokedAtUtc == null)
@@ -192,9 +189,8 @@ public partial class SpheneHub
         List<ChatCipherCopyDto> copies, DateTime sentAtUtc)
     {
         var toUid = recipient.User.UID;
-        // The timestamp is bound into the AEAD metadata - the stored row must
-        // carry the sender's sealed value verbatim or recipients cannot open
-        // the copies. Skew beyond 5 minutes is rejected as bogus.
+        // The timestamp is bound into the AEAD metadata -
+        // the stored row must carry the sender's sealed value verbatim. Skew beyond 5 minutes is rejected as bogus.
         if (messageId == Guid.Empty
             || Math.Abs((sentAtUtc - DateTime.UtcNow).TotalMinutes) > 5
             || !await CanMessageAsync(toUid, warnIfUnpaired: true).ConfigureAwait(false))
@@ -212,8 +208,8 @@ public partial class SpheneHub
                 .ConfigureAwait(false);
             return;
         }
-        // Idempotent resend: the client chose the id; a duplicate means the
-        // first delivery already happened (or raced) - never duplicate rows.
+        // Idempotent resend: the client chose the id.A duplicate means the first delivery already happened (or raced) -
+        // never duplicate rows.
         var exists = await DbContext.ChatMessages.AsNoTracking()
             .AnyAsync(m => m.Id == messageId).ConfigureAwait(false);
         if (exists)
@@ -314,9 +310,7 @@ public partial class SpheneHub
         }).ToList();
     }
 
-    /// <summary>Unread incoming messages grouped by sender, restricted to
-    /// conversations the caller can still open (paired and unblocked).
-    /// Connect-time discovery for messages delivered while offline.</summary>
+    /// <summary>Unread incoming messages grouped by sender, restricted to conversations the caller can still open (paired, unblocked).</summary>
     [Authorize(Policy = "Identified")]
     public async Task<List<ChatUnreadDto>> UserGetChatUnread()
     {
@@ -439,9 +433,8 @@ public partial class SpheneHub
         }
         else
         {
-            // Re-publish (reconnect, or key material reset under a stable id):
-            // resurrect the device and pin the latest key. Clients detect the
-            // material change through their key-cache comparison.
+            // Re-publish (reconnect or key material reset under a stable id): resurrect the device and pin the latest key -
+            // clients detect the change through their key-cache comparison.
             existing.RevokedAtUtc = null;
             existing.PublicKey = publicKey;
             existing.PublishedAtUtc = now;
@@ -507,9 +500,8 @@ public partial class SpheneHub
         {
             return false;
         }
-        // The context can hold a stale tracked copy (e.g. the caller composed
-        // this plaintext row on the same connection) - refresh before judging
-        // migration state, or a concurrent/earlier migration is invisible.
+        // The context can hold a stale tracked copy - refresh before judging migration state,
+        // or a concurrent migration is invisible.
         await DbContext.Entry(row).ReloadAsync().ConfigureAwait(false);
         // Idempotent: already sealed natively or migrated by either party.
         if (row.Kind != (byte)ChatMessageKind.Plaintext)
@@ -580,9 +572,8 @@ public partial class SpheneHub
             return new ChatKeyBackupResult(false, tracked?.Revision ?? 0,
                 tracked?.Blob);
         }
-        // Revision is a concurrency token: the UPDATE carries the original
-        // value in its WHERE clause, so a racing writer makes this save
-        // affect zero rows and throw - the stale write never lands.
+        // Revision is a concurrency token: the UPDATE carries the original value in its WHERE clause,
+        // so a racing writer makes this save affect zero rows and throw.
         tracked.Blob = blob;
         tracked.Revision = expectedRevision + 1;
         tracked.UpdatedAtUtc = DateTime.UtcNow;
@@ -601,9 +592,10 @@ public partial class SpheneHub
         }
     }
 
-    /// <summary>Create-only write: lands solely while no row exists. A
-    /// concurrent create or an already-stored row resolves to a conflict
-    /// carrying the real current state.</summary>
+    /// <summary>
+    /// Create-only write: lands solely while no row exists.
+    /// A concurrent create or an already-stored row resolves to a conflict carrying the real current state.
+    /// </summary>
     private async Task<ChatKeyBackupResult> TryCreateChatKeyBackupAsync(
         byte[] blob)
     {
@@ -654,9 +646,10 @@ public partial class SpheneHub
             .SingleOrDefaultAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Copies must address exactly the active devices of caller and
-    /// <paramref name="otherUid"/> (full coverage so nobody loses access),
-    /// be sealed by the caller's published device key and carry a v1 blob.</summary>
+    /// <summary>
+    /// Copies must cover exactly the active devices of caller and <paramref name="otherUid"/>,
+    /// be sealed by the caller's published device key and carry a v1 blob.
+    /// </summary>
     private bool ValidateCopies(List<ChatCipherCopyDto> copies,
         string otherUid, Dictionary<string, Dictionary<string, byte[]>> devices,
         bool requireAllDevicesCovered)

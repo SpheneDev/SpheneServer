@@ -11,20 +11,17 @@ using Microsoft.EntityFrameworkCore;
 namespace SpheneServer.Hubs;
 
 /// <summary>
-/// Public-profile surface: opt-in profile sharing, bounded search, the slim
-/// public detail view, unilateral follow/unfollow and the "Following" feed.
-/// One gate - <see cref="LoadPublicTargetAsync"/> - backs every public read so
-/// private, blocked, disabled, flagged and unknown targets all degrade to the
-/// same "not available" answer without existence disclosure.
+/// Public-profile surface: opt-in sharing, bounded search, slim detail view, follow/unfollow, Following feed.
+/// One gate (<see cref="LoadPublicTargetAsync"/>) backs every read so private/blocked/disabled/flagged targets all
+/// degrade to "not available".
 /// </summary>
 public partial class SpheneHub
 {
     private const int PublicProfileSearchTakeMax = 50;
 
     /// <summary>
-    /// The single public-visibility authority: profile row exists, opted in,
-    /// not disabled, not flagged, no block in either direction. Returns null
-    /// on every failure - callers never distinguish the reason.
+    /// The single public-visibility authority: profile exists, opted in, not disabled/flagged, no block either direction.
+    /// Null on every failure.
     /// </summary>
     private async Task<UserProfileData?> LoadPublicTargetAsync(string uid)
     {
@@ -69,9 +66,7 @@ public partial class SpheneHub
         var lowered = query.ToLowerInvariant();
         var blocked = await CallerBlockSetAsync().ConfigureAwait(false);
 
-        // Display-name first, alias second - the same identity preference the
-        // client display pipeline uses. Slim projection only: no images, no
-        // profile payload per hit.
+        // Display-name first, alias second - the same identity preference the client display pipeline uses. Slim projection only.
         var rows = await DbContext.Users.AsNoTracking()
             .Where(u => (u.DisplayName != null && u.DisplayName.ToLower().Contains(lowered))
                 || (u.Alias != null && u.Alias.ToLower().Contains(lowered)))
@@ -114,10 +109,9 @@ public partial class SpheneHub
         var profile = await LoadPublicTargetAsync(uid).ConfigureAwait(false);
         if (profile == null) return null;
 
-        // The public view shows exactly what a stranger sees - a section
-        // ships only when its audience tier is Everyone; hidden and
-        // friends-only sections are stripped identically. The owner reads
-        // the full record through UserGetProfile instead.
+        // The public view shows exactly what a stranger sees -
+        // a section ships only at the Everyone tier. Hidden and friends-only sections are stripped identically (the owner reads
+        // the full record through UserGetProfile).
         var vis = profile.ProfileVisibility;
         var aud = profile.ProfileAudience;
         var visible = (ProfileVisibility flag)
@@ -238,9 +232,8 @@ public partial class SpheneHub
         catch (Exception ex) when (ex is DbUpdateException
             or ArgumentException or InvalidOperationException)
         {
-            // A concurrent duplicate follow may have won the unique key on
-            // any store - verify the edge exists before conceding idempotent
-            // success; anything else is a real failure and rethrows.
+            // A concurrent duplicate follow may have won the unique key -
+            // verify the edge exists before conceding idempotent success. Anything else rethrows.
             var won = await DbContext.UserFollows.AsNoTracking().AnyAsync(
                 f => f.FollowerUID == UserUID && f.TargetUID == uid)
                 .ConfigureAwait(false);
@@ -258,18 +251,15 @@ public partial class SpheneHub
         var cursor = DecodeFeedCursor(dto.Cursor);
         var now = DateTime.UtcNow;
 
-        // Followed authors whose profile is currently publicly eligible and
-        // whose Chronicles section isn't field-hidden. Blocks in either
-        // direction cut the author from this page; the edge itself survives.
+        // Followed authors whose profile is currently publicly eligible and whose Chronicles section isn't field-hidden. Blocks
+        // in either direction cut the author from this page.
         var authors = await FollowingAuthorUidsAsync().ConfigureAwait(false);
         if (authors.Count == 0)
         {
             return new SyncshellCommunityFeedPageDto([], null);
         }
 
-        // Visibility filter lands in SQL before the take, same contract as the
-        // profile-activity blog collector - a window full of ineligible rows
-        // must not starve later eligible ones.
+        // Visibility filter lands in SQL before the take - a window full of ineligible rows must not starve later eligible ones.
         var q = DbContext.UserProfileBlogPosts.AsNoTracking()
             .Where(b => authors.Contains(b.UserUID)
                 && b.VisibilityScope == (int)BlogVisibilityScope.Public
@@ -287,9 +277,8 @@ public partial class SpheneHub
             })
             .ToListAsync().ConfigureAwait(false);
 
-        // The +1 row only proves a follow-up page exists - never delivered.
-        // The cursor must bind the last ACTUALLY emitted row or that proof
-        // row would be silently skipped on the next request.
+        // The +1 row only proves a follow-up page exists -
+        // never delivered. The cursor must bind the last ACTUALLY emitted row or that proof row would be skipped.
         var delivered = rows.Take(take).ToList();
         var nsfwAuthors = (await DbContext.UserProfileData.AsNoTracking()
             .Where(p => authors.Contains(p.UserUID) && p.IsNSFW)
@@ -316,15 +305,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// "For You" - a ranked top-N digest across the caller's community
-    /// content (member + followed shells) and followed authors' public
-    /// Chronicles. Not paged: scoring needs the whole candidate window, so
-    /// the response is a single ranked slice and <c>NextCursor</c> stays
-    /// null. Score = (1 + engagement) x exp(-ageHours/48) - quiet posts
-    /// still rank on recency alone, engagement is honest counters only,
-    /// followed authors get a 1.5x boost. Activity rows (comments,
-    /// reactions, sign-ups) never enter - they belong to the Activity
-    /// surface, not a recommendations feed.
+    /// "For You" ranked top-N digest over member+followed community content and followed authors' blogs. Not paged -
+    /// scoring needs the whole window. Score = (1 + engagement) x exp(-ageHours/48); followed authors get 1.5x.
+    /// Activity rows never enter.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellCommunityFeedPageDto> UserGetForYouFeed(
@@ -359,9 +342,10 @@ public partial class SpheneHub
         return new SyncshellCommunityFeedPageDto(page, null);
     }
 
-    /// <summary>Community content candidates for For You - member + followed
-    /// shells' news/events/photos and related authors' blogs, newest-bounded
-    /// per source (the ranking window, not a page).</summary>
+    /// <summary>
+    /// Community content candidates for For You - member+followed shells' news/events/photos and related authors' blogs,
+    /// newest-bounded per source.
+    /// </summary>
     private async Task<List<SyncshellCommunityFeedItemDto>> CollectForYouCommunityAsync()
     {
         const int perSource = 20;
@@ -439,10 +423,10 @@ public partial class SpheneHub
         }
     }
 
-    /// <summary>Rank = (1 + engagement) x exp(-ageHours/48) x follow boost.
-    /// ActivityUtc (publication) is the honest freshness anchor - events
-    /// carry their future StartUtc as TimestampUtc, which would let a
-    /// far-out date fake recency.</summary>
+    /// <summary>
+    /// Rank = (1 + engagement) x exp(-ageHours/48) x follow boost. ActivityUtc is the honest freshness anchor -
+    /// a future StartUtc would fake recency.
+    /// </summary>
     private static double ForYouScore(SyncshellCommunityFeedItemDto i,
         DateTime now, HashSet<string> followedAuthors)
     {
@@ -455,9 +439,7 @@ public partial class SpheneHub
         return engagement * Math.Exp(-ageHours / 48d) * boost;
     }
 
-    /// <summary>Followed targets currently allowed to contribute to the
-    /// caller's Following feed - sharing on, not disabled/flagged, blog
-    /// section at the Everyone audience tier, no block in either direction.</summary>
+    /// <summary>Engagement counts for one candidate - reactions + comments + views, honest counters only.</summary>
     private async Task<List<string>> FollowingAuthorUidsAsync()
     {
         var blocked = await CallerBlockSetAsync().ConfigureAwait(false);

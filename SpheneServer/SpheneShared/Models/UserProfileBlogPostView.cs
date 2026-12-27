@@ -3,11 +3,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace SpheneShared.Models;
 
-/// <summary>
-/// One row per (post, viewer) that ever opened a Chronicle's detail view -
-/// the dedup record behind <see cref="UserProfileBlogPost.ViewCount"/>.
-/// Composite key keeps each non-owner reader counted exactly once.
-/// </summary>
+/// <summary>One (post, viewer) row per opener - the dedup record behind <see cref="UserProfileBlogPost.ViewCount"/>.</summary>
 public class UserProfileBlogPostView
 {
     [Required]

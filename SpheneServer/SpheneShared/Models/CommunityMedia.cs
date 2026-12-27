@@ -4,10 +4,8 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace SpheneShared.Models;
 
 /// <summary>
-/// Ownership/audit record for hash-addressed community media. The binary
-/// lives in the existing <see cref="FileCache"/>/file-server pipeline - this
-/// row only tracks which community upload produced which hash so uploads
-/// dedupe by content and a later GC pass can find orphans.
+/// Ownership/audit record for hash-addressed community media - tracks which upload produced which hash for dedup and GC;
+/// the binary lives in the file pipeline.
 /// </summary>
 public class CommunityMedia
 {

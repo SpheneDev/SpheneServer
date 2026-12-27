@@ -3,10 +3,8 @@ using System.ComponentModel.DataAnnotations;
 namespace SpheneShared.Models;
 
 /// <summary>
-/// Client-encrypted backup of the account's E2EE device keyring plus TOFU
-/// baseline. Opaque ciphertext for the server - the wrap key is derived
-/// client-side from the secret key, of which only a hash ever reaches the
-/// server. One row per user; last write wins.
+/// Client-encrypted backup of the device keyring + TOFU baseline; opaque to the server (wrap key derived client-side).
+/// One row per user; last write wins.
 /// </summary>
 public class ChatKeyBackup
 {
@@ -18,9 +16,10 @@ public class ChatKeyBackup
     /// ciphertext || tag.</summary>
     public byte[] Blob { get; set; }
 
-    /// <summary>Monotonic version counter - every write increments it and a
-    /// compare-and-swap update only lands while the caller's expected
-    /// revision still matches.</summary>
+    /// <summary>
+    /// Monotonic version counter -
+    /// every write increments it and a compare-and-swap update only lands while the caller's expected revision still matches.
+    /// </summary>
     public long Revision { get; set; }
     public DateTime UpdatedAtUtc { get; set; }
 }

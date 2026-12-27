@@ -2,11 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace SpheneShared.Models;
 
-/// <summary>
-/// One device-addressed HPKE copy of a sealed chat message. Opaque to the
-/// server - the row only carries routing/provenance metadata needed for
-/// authorization and per-caller filtering.
-/// </summary>
+/// <summary>One device-addressed HPKE copy of a sealed message; opaque to the server - only routing/provenance metadata.</summary>
 public class ChatMessageCipher
 {
     public Guid MessageId { get; set; }
@@ -18,9 +14,10 @@ public class ChatMessageCipher
     [MaxLength(64)]
     public string ForDeviceId { get; set; }
 
-    /// <summary>Installation that produced the seal (author or migrator) and
-    /// the public key the recipient authenticates against. Pinned at write
-    /// time so history stays verifiable after later key rotation.</summary>
+    /// <summary>
+    /// Installation that produced the seal and the key the recipient authenticates against -
+    /// pinned at write time so history stays verifiable after rotation.
+    /// </summary>
     [MaxLength(10)]
     public string SealerUID { get; set; }
     [MaxLength(64)]

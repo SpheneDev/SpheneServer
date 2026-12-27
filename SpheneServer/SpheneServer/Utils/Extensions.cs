@@ -13,9 +13,7 @@ public static class Extensions
     /// <summary>Window of the one-time supporter trial.</summary>
     public static readonly TimeSpan SupporterTrialDuration = TimeSpan.FromHours(24);
 
-    /// <summary>Effective supporter flag - paid status or an active
-    /// (not yet expired) trial · used everywhere another user's perk
-    /// visibility is decided, never for the paid-only checks.</summary>
+    /// <summary>Effective supporter flag - paid or unexpired trial; for perk-visibility checks, never the paid-only paths.</summary>
     public static bool IsSupporterEffective(User user)
         => IsSupporterEffective(user.IsSupporter, user.SupporterTrialStartUtc);
 
@@ -24,22 +22,20 @@ public static class Extensions
         => isSupporter || (trialStartUtc.HasValue
             && DateTime.UtcNow - trialStartUtc.Value < SupporterTrialDuration);
 
-    /// <summary>Profile-theme keys gated behind supporter status - list-row
-    /// effects beyond the always-on baseline plus the card fx set. The
-    /// baseline bits (Glow+Pulse) are re-applied by the client's parse
-    /// anyway, so dropping the keys lands every row on the free look.</summary>
+    /// <summary>
+    /// Supporter-gated theme keys - row/card effects beyond the baseline; the client re-applies the baseline anyway,
+    /// so dropping these lands rows on the free look.
+    /// </summary>
     private static readonly string[] SupporterThemeKeys =
     [
         "rowHover", "rowHoverFx", "rowIdle", "rowIdleFx",
         "cardHover", "cardHoverFx", "cardIdle", "cardIdleFx", "cardShimmer",
     ];
 
-    /// <summary>Strips supporter-gated styling keys from a profile theme
-    /// when the owner isn't an effective supporter, so a modified client
-    /// cannot stash perk visuals server-side. Free appearance fields
-    /// (accent, banner, over-flags) ride through untouched; unparseable
-    /// input is returned as-is - the client-side parse falls back to
-    /// defaults anyway.</summary>
+    /// <summary>
+    /// Strips supporter-gated theme keys when the owner is not an effective supporter -
+    /// a modified client cannot stash perk visuals server-side. Free fields ride through; unparseable input returns as-is.
+    /// </summary>
     public static string? NormalizeThemeForSupporter(string? themeJson, bool effectiveSupporter)
     {
         if (effectiveSupporter || string.IsNullOrWhiteSpace(themeJson)) return themeJson;

@@ -171,10 +171,8 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        // GIF capability: service enabled AND (public release OR per-user
-        // beta flag) AND a provider key configured. The key only ships
-        // when the flag is set, so unauthorized users can neither search
-        // nor obtain the credential.
+        // GIF capability: service enabled AND (public release OR per-user beta flag) AND a provider key configured -
+        // the key only ships when the flag is set.
         var gifAllowed = SpheneShared.Utils.GifAccessPolicy.CanUse(
             _gifServiceEnabled, _gifPublicEnabled, dbUser.GifBetaEnabled, _gifApiKey);
 
@@ -317,10 +315,8 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
     }
 
     /// <summary>
-    /// Atomically drops this user's registration only while the stored connection id is
-    /// still <paramref name="connectionId"/> - a newer reconnect for the same user that
-    /// already registered must never be wiped by an older connection's teardown.
-    /// The client version entry is removed together with its owning connection.
+    /// Atomically drops this user's registration only while the stored connection id is still <paramref name="connectionId"/>
+    /// - an older teardown must never wipe a newer reconnect.
     /// </summary>
     private static bool TryRemoveConnectionRegistration(string uid, string connectionId)
     {
@@ -336,9 +332,8 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
     [Authorize(Policy = "Authenticated")]
     public override async Task OnDisconnectedAsync(Exception exception)
     {
-        // Drop our registration first and atomically: if a newer reconnect already owns
-        // the user entry, the user never went offline - skip all teardown so their fresh
-        // connection keeps presence, version and visibility state.
+        // Drop our registration first and atomically: if a newer reconnect already owns the user entry,
+        // the user never went offline - skip all teardown so the fresh connection keeps presence state.
         if (!TryRemoveConnectionRegistration(UserUID, Context.ConnectionId))
         {
             _logger.LogCallWarning(SpheneHubLogger.Args(_contextAccessor.GetIpAddress(), "ObsoleteId", UserUID, Context.ConnectionId));
@@ -484,9 +479,8 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
         await Clients.Caller.Client_UserReceiveChatMessage(dto).ConfigureAwait(false);
     }
 
-    // Receipt pushes are server→client only - a caller must not be able to
-    // forge "the peer read/delivered my messages" on its own view, so the
-    // hub-callable side intentionally does nothing.
+    // Receipt pushes are server-to-client only - a caller must not forge "the peer read/delivered my messages",
+    // so the hub-callable side intentionally does nothing.
     public Task Client_UserChatDelivered(UserDto reader) => Task.CompletedTask;
 
     public Task Client_UserChatRead(UserDto reader) => Task.CompletedTask;

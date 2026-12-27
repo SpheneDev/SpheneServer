@@ -3,13 +3,11 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace SpheneShared.Models;
 
-/// <summary>One comment on community news / events / personal blog posts.
-/// Threading: depth-2 display - roots have <see cref="ParentId"/>==null AND
-/// <see cref="RootId"/>==null; replies carry both, where <see cref="ParentId"/>
-/// is the comment actually answered (attribution) and <see cref="RootId"/>
-/// always points at the depth-0 ancestor (flat keyset paging per thread).
-/// Legacy rows predate the split and carry ParentId==RootId - they render as
-/// direct root replies, matching the old flat look.</summary>
+/// <summary>
+/// One comment on community content or blogs. Depth-2 threading: roots have null Parent/Root;
+/// replies carry both (ParentId = attribution, RootId = depth-0 ancestor for flat paging).
+/// Legacy rows carry ParentId==RootId.
+/// </summary>
 public class CommunityComment
 {
     [Key]
@@ -35,10 +33,10 @@ public class CommunityComment
     public string AuthorUid { get; set; } = string.Empty;
     public User Author { get; set; } = null!;
 
-    /// <summary>The comment actually answered - null on roots. For replies to
-    /// replies this differs from <see cref="RootId"/>: the attribution target.
-    /// Self-FK, Restrict: comments are never hard-deleted (tombstones), so no
-    /// cascade needed.</summary>
+    /// <summary>
+    /// The comment actually answered - null on roots; for nested replies this differs from <see cref="RootId"/>.
+    /// Self-FK Restrict: tombstones only, no cascade.
+    /// </summary>
     public long? ParentId { get; set; }
     public CommunityComment? Parent { get; set; }
 
@@ -63,9 +61,10 @@ public class CommunityComment
     /// staff, blog owner or platform mod.</summary>
     [MaxLength(64)]
     public string? ModeratedByUid { get; set; }
-    /// <summary>0 none · 1 blog owner · 2 community staff · 3 platform.
-    /// Distinguishes owner-hides from platform-hides for the restore rules -
-    /// the state enum alone cannot.</summary>
+    /// <summary>
+    /// 0 none · 1 blog owner · 2 community staff · 3 platform.
+    /// Distinguishes owner-hides from platform-hides for the restore rules - the state enum alone cannot.
+    /// </summary>
     public int ModeratedByScope { get; set; }
     [MaxLength(500)]
     public string? ModerationReason { get; set; }

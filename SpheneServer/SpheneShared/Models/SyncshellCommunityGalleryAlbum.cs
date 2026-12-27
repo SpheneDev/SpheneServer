@@ -3,8 +3,8 @@ using System.ComponentModel.DataAnnotations;
 namespace SpheneShared.Models;
 
 /// <summary>
-/// Named photo album on a syncshell community page. May be linked to a
-/// community event so its photos surface as that event's memories.
+/// Named photo album on a syncshell community page. May be linked to a community event so its photos surface as that
+/// event's memories.
 /// </summary>
 public class SyncshellCommunityGalleryAlbum
 {

@@ -3,11 +3,7 @@ using Sphene.API.Data.Enum;
 
 namespace SpheneShared.Models;
 
-/// <summary>
-/// A user's request to join an approval-gated syncshell. One row per
-/// (group, applicant) - re-applying after a decision resets the same row to
-/// Pending so the unique key doubles as the duplicate guard.
-/// </summary>
+/// <summary>A request to join an approval-gated shell - one row per (group, applicant); re-applying resets the same row to Pending.</summary>
 public class GroupMembershipApplication
 {
     public long Id { get; set; }

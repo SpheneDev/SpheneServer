@@ -121,9 +121,8 @@ public sealed class R2StorageService
                         Key = key,
                         FilePath = localFilePath,
                         ContentType = "application/octet-stream",
-                        // R2 does not support streaming SigV4 nor the SDK default
-                        // checksum (CRC32 HashStream wraps the payload and sporadically
-                        // trips "content would exceed Content-Length" on upload).
+                        // R2 does not support streaming SigV4 nor the SDK default checksum (CRC32 HashStream sporadically trips "content would
+                        // exceed Content-Length" on upload).
                         DisablePayloadSigning = true,
                         DisableDefaultChecksumValidation = true
                     }, ct).ConfigureAwait(false);
@@ -199,9 +198,7 @@ public sealed class R2StorageService
         return _configuration.GetValueOrDefault(nameof(StaticFilesServerConfiguration.EnableR2Storage), false);
     }
 
-    /// <summary>Verifies a hash is durably present in R2 (HEAD + byte-size match).
-    /// Conservative: any error or missing config counts as "not verified" so
-    /// callers never treat an unknown object as durable.</summary>
+    /// <summary>Verifies a hash is durably in R2 (HEAD + byte-size match); any error counts as "not verified".</summary>
     public async Task<bool> ExistsAsync(string hash, long expectedSize, CancellationToken ct)
     {
         if (!IsEnabled())

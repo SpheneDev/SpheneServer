@@ -44,18 +44,14 @@ public class ServerConfiguration : SpheneConfigurationBase
 
     [RemoteConfiguration]
     public string SupporterIconDirectory { get; set; } = "supporter-icons";
-    /// <summary>Full-chat lockdown: when true the plaintext
-    /// UserSendChatMessage endpoint rejects every send. Leave off during
-    /// rollout - sealed-capable recipients already enforce E2EE per-target.</summary>
+    /// <summary>Full-chat lockdown: plaintext UserSendChatMessage rejects every send. Leave off during rollout.</summary>
     [RemoteConfiguration]
     public bool RequireE2EEChat { get; set; } = false;
 
     [RemoteConfiguration]
     public int ChatE2EEMaxDevicesPerUser { get; set; } = 8;
 
-    /// <summary>Allows clients to upload bounded, privacy-redacted support
-    /// diagnostics packages. Disable to reject new uploads without removing
-    /// access to already stored reports.</summary>
+    /// <summary>Allows bounded pre-redacted support-diagnostics uploads; disabling rejects new uploads but keeps stored reports.</summary>
     public bool SupportReportsEnabled { get; set; } = true;
 
     public int SupportReportMaxCompressedBytes { get; set; } = 1024 * 1024;
@@ -64,31 +60,25 @@ public class ServerConfiguration : SpheneConfigurationBase
     /// <summary>Days stored support reports remain available. 0 disables automatic deletion.</summary>
     public int SupportReportRetentionDays { get; set; } = 30;
 
-    /// <summary>Optional GIF-provider API key (KLIPY) published to permitted
-    /// clients in <c>ServerInfo</c> for private-chat GIF search. Empty disables
-    /// server-published GIF search.</summary>
+    /// <summary>Optional KLIPY API key published to permitted clients for private-chat GIF search; empty disables it.</summary>
     [RemoteConfiguration]
     public string GifApiKey { get; set; } = string.Empty;
 
-    /// <summary>Master switch for the private-chat GIF feature. When off,
-    /// no client receives GIF capability regardless of the beta flag or the
-    /// public-release flag - enable only in the authorized testing
-    /// environment until a production KLIPY key is approved.</summary>
+    /// <summary>
+    /// Master switch for private-chat GIF - off means no capability regardless of beta/public flags.
+    /// Enable only in the authorized test environment until a production key is approved.
+    /// </summary>
     [RemoteConfiguration]
     public bool GifServiceEnabled { get; set; } = false;
 
-    /// <summary>Public-release switch for the private-chat GIF feature. When
-    /// off, only users with the per-user <c>users.gif_beta_enabled</c> flag
-    /// get GIF capability. Flip after an approved KLIPY production key is
-    /// configured - no client rebuild required.</summary>
+    /// <summary>
+    /// Public-release switch for private-chat GIF - off means only gif_beta_enabled users get capability.
+    /// Flip after an approved production key exists.
+    /// </summary>
     [RemoteConfiguration]
     public bool GifPublicEnabled { get; set; } = false;
 
-    /// <summary>Assumed request budget per hour for the configured GIF API
-    /// key, shown in the client diagnostics view as a local estimate.
-    /// KLIPY test keys cap at 100/hour; set to the provider-confirmed
-    /// budget when a production key is approved. Diagnostics only - the
-    /// provider remains authoritative.</summary>
+    /// <summary>Assumed hourly request budget for the GIF key, shown in client diagnostics as estimate only (test keys cap at 100/h).</summary>
     [RemoteConfiguration]
     public int GifTestKeyRequestLimitPerHour { get; set; } = 100;
 

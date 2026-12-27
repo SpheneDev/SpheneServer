@@ -6,26 +6,9 @@ using SpheneShared.Models;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Transactional comment write path - the single place where
-/// <see cref="CommunityComment"/> rows are created, edited, tombstoned or
-/// moderated, and where the denormalized <c>comment_count</c> /
-/// <c>reply_count</c> counters move.
-///
-/// Concurrency: on relational providers the PARENT POST row (news/event/blog)
-/// is locked <c>FOR UPDATE</c> inside a transaction, so parallel comment
-/// writes serialize - counters can never drift and a lock-flip cannot pass
-/// an in-flight create. Non-relational test providers skip the raw lock; the
-/// state machine is identical.
-///
-/// Threading model (depth-2): roots carry parent_id IS NULL AND root_id IS
-/// NULL - the generated id never needs pre-fetching. Replies carry both;
-/// replying TO a reply flattens onto its root. The CHECK constraint pins the
-/// invariant so a committed reply can never have a null root_id.
-///
-/// Moderation scope: <see cref="ModerationScope"/> records WHICH hat acted -
-/// blog-owner hides stay owner-restorable, platform-mod hides do not. The
-/// state enum alone cannot express that, so the comment row stamps
-/// <see cref="CommunityComment.ModeratedByScope"/> on every transition.
+/// Transactional comment write path -
+/// the single place <see cref="CommunityComment"/> rows and denormalized counters move. Relational providers lock the
+/// parent post row FOR UPDATE so parallel writes serialize. Depth-2 threading: replies to replies flatten onto the root.
 /// </summary>
 public static class CommunityCommentService
 {
@@ -59,20 +42,11 @@ public static class CommunityCommentService
     /// <summary>Body cap - enforced here AND at the hub boundary.</summary>
     public const int MaxBodyLength = 4000;
 
-    // ------------------------------------------------------------------
     //  Create (root or reply)
-    // ------------------------------------------------------------------
 
     /// <summary>
-    /// Creates a root comment or reply. <paramref name="replyToId"/> &gt; 0
-    /// is the anchor the author actually answered - it lands on
-    /// <see cref="CommunityComment.ParentId"/> verbatim while
-    /// <see cref="CommunityComment.RootId"/> receives the depth-0 ancestor,
-    /// so replies-to-replies keep their attribution but still page flat.
-    /// The root must exist, be a root row and belong to the same target -
-    /// anything else is rejected (requirement 1).
-    /// <paramref name="lockedOverride"/> lets staff/owners write past a
-    /// thread lock; the caller resolves that via ACL.
+    /// Creates a root comment or reply. <see cref="CommunityComment.RootId"/> gets the depth-0 ancestor so replies page flat;
+    /// the root must exist and share the target. <paramref name="lockedOverride"/> lets staff write past a thread lock.
     /// </summary>
     public static async Task<CommentOutcome> CreateAsync(
         SpheneDbContext db, CommentTargetKind targetKind, long targetId,
@@ -119,9 +93,9 @@ public static class CommunityCommentService
                 GroupGID = groupGid,
                 OwnerUid = ownerUid,
                 AuthorUid = authorUid,
-                // ParentId keeps the comment actually answered - replies to
-                // replies render with attribution while RootId still flattens
-                // them under the depth-0 ancestor for keyset paging.
+                // ParentId keeps the comment actually answered -
+                // replies to replies render with attribution while RootId still flattens them under the depth-0 ancestor for keyset
+                // paging.
                 ParentId = replyToId,
                 RootId = rootId,
                 Body = plain,
@@ -138,9 +112,7 @@ public static class CommunityCommentService
         }).ConfigureAwait(false);
     }
 
-    // ------------------------------------------------------------------
     //  Edit / author delete
-    // ------------------------------------------------------------------
 
     /// <summary>Author edit - own visible comments only. Stamps EditedAt.</summary>
     public static async Task<CommentOutcome> EditAsync(
@@ -188,20 +160,12 @@ public static class CommunityCommentService
             }).ConfigureAwait(false);
     }
 
-    // ------------------------------------------------------------------
     //  Moderation - hide / restore / remove / thread lock
-    // ------------------------------------------------------------------
 
     /// <summary>
-    /// Applies a moderation transition. Authority resolution lives in the hub;
-    /// THIS method enforces the state machine + the scope rules that the
-    /// state enum alone cannot:
-    ///   • Restore of ModeratorHidden requires scope-appropriate authority -
-    ///     a BlogOwner may only restore rows they themselves hid
-    ///     (ModeratedByScope == BlogOwner); platform hides are never
-    ///     owner-restorable. CommunityStaff/Platform restore any hidden row.
-    ///   • ModeratorRemoved is terminal - nobody restores it.
-    ///   • Lock/Unlock flips the parent post's flag.
+    /// Applies a moderation transition.
+    /// Restore of ModeratorHidden requires scope-appropriate authority (blog owners only restore their own hides);
+    /// ModeratorRemoved is terminal; Lock/Unlock flips the post flag.
     /// </summary>
     public static async Task<CommentOutcome> ModerateAsync(
         SpheneDbContext db, CommentTargetKind targetKind, long targetId,
@@ -237,11 +201,9 @@ public static class CommunityCommentService
                 case ModAction.Hide:
                     if (comment.State == (int)CommentState.ModeratorHidden)
                     {
-                        // Already hidden - a higher-privilege actor takes over
-                        // the stamp so restoration authority follows the
-                        // strongest moderation actor, not the first one. This
-                        // is the D12 rule: a platform re-hide must never leave
-                        // a BlogOwner stamp an owner could later restore.
+                        // Already hidden -
+                        // a higher-privilege actor takes over the stamp so restoration authority follows the strongest moderation actor (a
+                        // platform re-hide must never leave a BlogOwner stamp the owner could restore).
                         if (actorScope > (ModerationScope)comment.ModeratedByScope)
                             Stamp(comment, CommentState.ModeratorHidden, actorUid,
                                 (int)actorScope, reason, utcNow);
@@ -288,13 +250,12 @@ public static class CommunityCommentService
         }).ConfigureAwait(false);
     }
 
-    // ------------------------------------------------------------------
     //  Helpers
-    // ------------------------------------------------------------------
 
-    /// <summary>Runs <paramref name="body"/> under the parent-post row lock
-    /// (relational) or plainly (test providers). The lock serializes counter
-    /// writes exactly like the RSVP path serializes seat counters.</summary>
+    /// <summary>
+    /// Runs <paramref name="body"/> under the parent-post row lock (relational) or plainly (test providers);
+    /// the lock serializes counter writes like the RSVP seat path.
+    /// </summary>
     private static async Task<CommentOutcome> InParentTxnAsync(
         SpheneDbContext db, CommentTargetKind kind, long targetId,
         Func<ICommentThreadHost?, Task<CommentOutcome>> body)
@@ -348,11 +309,10 @@ public static class CommunityCommentService
         return parent;
     }
 
-    /// <summary>Re-reads a tracked entity so state-machine decisions never
-    /// run on values a concurrent actor already committed - a long-lived
-    /// hub context can otherwise mask another actor's moderation stamp
-    /// (the D12 rule) or lock flag. Under the parent row lock this yields
-    /// exactly the committed row; on InMemory it re-reads the store.</summary>
+    /// <summary>
+    /// Re-reads a tracked entity so state-machine decisions run on committed values, not a stale long-lived context;
+    /// under the row lock this yields exactly the committed row.
+    /// </summary>
     private static async Task RefreshAsync(SpheneDbContext db, object entity)
     {
         var entry = db.Entry(entity);
@@ -387,9 +347,7 @@ public static class CommunityCommentService
         c.ModeratedAt = utcNow;
     }
 
-    /// <summary>Appends an immutable audit row - every moderation transition
-    /// records actor + hat + reason so restore authority never depends on
-    /// the comment's current state alone.</summary>
+    /// <summary>Appends an immutable audit row (actor + hat + reason) so restore authority never depends on current state alone.</summary>
     public static void Audit(SpheneDbContext db, string actorUid, int actorScope,
         string action, int targetKind, long targetId, long? commentId,
         string? groupGid, string? ownerUid, string? reason, DateTime utcNow,

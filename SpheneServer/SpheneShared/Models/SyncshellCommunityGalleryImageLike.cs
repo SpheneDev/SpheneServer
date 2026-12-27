@@ -2,11 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace SpheneShared.Models;
 
-/// <summary>
-/// One member's like on a community gallery image - keyed by (ImageId, UserUID)
-/// so a member can like a photo exactly once. GroupGID rides along for cheap
-/// per-shell cleanup queries.
-/// </summary>
+/// <summary>One member's like on a gallery image, keyed (ImageId, UserUID) so a member likes once; GroupGID rides for per-shell cleanup.</summary>
 public class SyncshellCommunityGalleryImageLike
 {
     public long ImageId { get; set; }

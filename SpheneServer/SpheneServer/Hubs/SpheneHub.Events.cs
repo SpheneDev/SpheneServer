@@ -11,13 +11,9 @@ using System.Text.Json;
 namespace SpheneServer.Hubs;
 
 /// <summary>
-/// Phase-3 community events - event CRUD (extended for capacity, visibility,
-/// lifecycle, timezone, recurrence, reminders, organizers), the RSVP surface,
-/// participant administration, the expanded calendar read and per-occurrence
-/// exceptions. RSVP state changes go exclusively through
-/// <see cref="CommunityEventService"/> (row-locked on relational providers);
-/// every fan-out uses <see cref="NotificationWriter"/> and
-/// <c>Client_CommunityChanged</c>.
+/// Community events: CRUD, RSVP surface, participant administration, calendar read, occurrence exceptions.
+/// RSVP changes go through <see cref="CommunityEventService"/> (row-locked);
+/// fan-out via <see cref="NotificationWriter"/> and <c>Client_CommunityChanged</c>.
 /// </summary>
 public partial class SpheneHub
 {
@@ -27,11 +23,9 @@ public partial class SpheneHub
     private const int MaxCalendarOccurrences = 400;
 
     /// <summary>
-    /// Staff/organizer event upsert. Staff (<see cref="SyncshellStaffPermission.ManageEvents"/>)
-    /// own governance fields - capacity, visibility, organizer list, publish
-    /// status; the author + organizers can edit content fields and lifecycle
-    /// but never moderation state. <see cref="SyncshellEventUpdateDto.OccurrenceStartUtc"/>
-    /// routes the call to a single-occurrence exception edit instead.
+    /// Staff/organizer event upsert - staff own governance fields,
+    /// author + organizers edit content/lifecycle. <see cref="SyncshellEventUpdateDto.OccurrenceStartUtc"/> routes to a
+    /// single-occurrence exception edit.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellEventDto?> GroupUpsertCommunityEvent(SyncshellEventUpdateDto dto)
@@ -213,9 +207,11 @@ public partial class SpheneHub
         => UserDataByUidAsync(
             DeserializeJson<List<string>>(e.OrganizerUidsJson) ?? (IEnumerable<string>)[]);
 
-    /// <summary>Staff delete - attendees and interested members get a
-    /// cancellation notice before the row (and its participants via cascade)
-    /// disappears.</summary>
+    /// <summary>
+    /// Staff delete -
+    /// attendees and interested members get a cancellation notice before the row (and its participants via cascade)
+    /// disappears.
+    /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDeleteCommunityEvent(SyncshellCommunityItemDeleteDto dto)
     {
@@ -249,9 +245,10 @@ public partial class SpheneHub
         return true;
     }
 
-    /// <summary>Member RSVP - self-targeted. The server coerces a full
-    /// Attending request into a waitlist ticket; the returned DTO tells the
-    /// caller which they actually got.</summary>
+    /// <summary>
+    /// Member RSVP - self-targeted. The server coerces a full Attending request into a waitlist ticket;
+    /// the returned DTO tells the caller which they actually got.
+    /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<EventParticipantsDto> GroupSetEventRsvp(EventRsvpDto dto)
     {
@@ -386,9 +383,8 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Expanded occurrence feed for one shell in [FromUtc, ToUtc] - recurring
-    /// series materialize server-side (bounded), exception rows mark cancelled
-    /// or overridden instances. Member-gated.
+    /// Expanded occurrence feed for one shell in [FromUtc, ToUtc); recurring series materialize server-side (bounded),
+    /// exceptions mark cancelled/overridden instances. Member-gated.
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<List<SyncshellEventOccurrenceDto>> GroupGetEventCalendar(
@@ -455,9 +451,10 @@ public partial class SpheneHub
         return result.OrderBy(o => o.OccurrenceStartUtc).ToList();
     }
 
-    /// <summary>Staff/organizer write of a per-occurrence exception -
-    /// cancellation or field overrides; <c>Remove</c> restores the series
-    /// default for that instance.</summary>
+    /// <summary>
+    /// Staff/organizer write of a per-occurrence exception - cancellation or field overrides;
+    /// <c>Remove</c> restores the series default for that instance.
+    /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupUpsertEventException(SyncshellEventExceptionDto dto)
     {
@@ -482,12 +479,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Member event submission - the member-facing counterpart of
-    /// <see cref="GroupUpsertCommunityEvent"/>. The author controls content
-    /// fields (incl. capacity) on their own event; governance fields
-    /// (visibility, organizer list) stay staff-only, and the publish intent
-    /// resolves through the shell policy - members never self-publish when
-    /// the community runs an approval mode.
+    /// Member event submission - counterpart of <see cref="GroupUpsertCommunityEvent"/>. The author controls content fields;
+    /// governance stays staff-only and the publish intent resolves through shell policy (members never self-publish under
+    /// approval mode).
     /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<SyncshellEventDto?> GroupSubmitCommunityEvent(SyncshellEventUpdateDto dto)
@@ -640,9 +634,10 @@ public partial class SpheneHub
             await OrganizerUserMapAsync(entity).ConfigureAwait(false));
     }
 
-    /// <summary>Staff decision on a queued member-submitted event - approve
-    /// publishes (invites + mentions fire), reject returns it to the author
-    /// with the note attached.</summary>
+    /// <summary>
+    /// Staff decision on a queued member-submitted event - approve publishes (invites + mentions fire),
+    /// reject returns it to the author with the note attached.
+    /// </summary>
     [Authorize(Policy = "Identified")]
     public async Task<bool> GroupDecideCommunityEvent(CommunityReviewDecisionDto dto)
     {
@@ -689,13 +684,12 @@ public partial class SpheneHub
         return true;
     }
 
-    // ------------------------------------------------------------------
     //  helpers
-    // ------------------------------------------------------------------
 
-    /// <summary>Writes/removes one occurrence exception; the occurrence key
-    /// must match a real expansion of the series so typos can't create phantom
-    /// instances. Returns false on invalid occurrence keys.</summary>
+    /// <summary>
+    /// Writes/removes one occurrence exception;
+    /// the key must match a real series expansion so typos cannot create phantom instances. False on invalid keys.
+    /// </summary>
     private async Task<bool> UpsertEventExceptionCoreAsync(SyncshellCommunityEvent entity,
         DateTime occurrenceStartUtc, string? title, DateTime? startUtc, DateTime? endUtc,
         string? location, string? description, bool cancelled, bool remove,
@@ -738,8 +732,7 @@ public partial class SpheneHub
         ex.EndUtc = endUtc;
         ex.Location = location;
         ex.Description = description;
-        // null → inherit the series; Kind.None → explicit "no destination"
-        // sentinel; anything else → validated override.
+        // null → inherit the series.Kind.None → explicit "no destination" sentinel. Anything else → validated override.
         ex.DestinationJson = destination == null
             ? null
             : (EventDestinationKind)destination.Kind == EventDestinationKind.None
@@ -757,9 +750,7 @@ public partial class SpheneHub
         return true;
     }
 
-    /// <summary>Loads an event only when the caller may see it - staff and
-    /// the author always do; members see published rows (incl. cancelled -
-    /// cancellation is information, not absence).</summary>
+    /// <summary>Loads an event only when the caller may see it: staff/author always; members see published rows (cancelled included).</summary>
     private async Task<SyncshellCommunityEvent?> LoadEventForViewerAsync(long eventId,
         string gid, bool isStaff)
     {
@@ -782,10 +773,8 @@ public partial class SpheneHub
             .Select(p => (int?)p.Status).SingleOrDefaultAsync().ConfigureAwait(false);
 
     /// <summary>
-    /// Builds the participant payload with visibility rules applied: staff
-    /// see every row incl. notes; members see counts, the attendee list and
-    /// their own row (whatever its status). Waitlist order beyond the
-    /// caller's own position stays server-side.
+    /// Builds the participant payload with visibility rules: staff see all incl. notes; members see counts,
+    /// attendee list and their own row. Waitlist order beyond the caller's position stays server-side.
     /// </summary>
     private async Task<EventParticipantsDto> BuildParticipantsAsync(
         SyncshellCommunityEvent evt, bool isStaff)
@@ -838,9 +827,10 @@ public partial class SpheneHub
             uid => $"event-invite:{evt.Id}:{uid}").ConfigureAwait(false);
     }
 
-    /// <summary>Durable fan-out to participant rows of the given statuses -
-    /// actor excluded; <paramref name="dedupeSuffix"/> carries the change
-    /// version so each distinct change notifies exactly once.</summary>
+    /// <summary>
+    /// Durable fan-out to participant rows of the given statuses, actor excluded;
+    /// <paramref name="dedupeSuffix"/> carries the change version so each change notifies once.
+    /// </summary>
     private async Task NotifyEventParticipantsAsync(SyncshellCommunityEvent evt,
         IReadOnlyCollection<EventRsvpStatus> statuses, UserNotificationKind kind,
         string title, string? snippet, string dedupeSuffix)
@@ -858,9 +848,10 @@ public partial class SpheneHub
             uid => $"event:{evt.Id}:{dedupeSuffix}:{uid}").ConfigureAwait(false);
     }
 
-    /// <summary>"A seat opened for you" - one durable notice per promotion,
-    /// keyed to the promotion instant so a later demote→re-promote cycle can
-    /// notify again.</summary>
+    /// <summary>
+    /// "A seat opened for you" - one durable notice per promotion,
+    /// keyed to the promotion instant so a later demote→re-promote cycle can notify again.
+    /// </summary>
     private async Task NotifyWaitlistPromotionsAsync(SyncshellCommunityEvent evt,
         IEnumerable<string> promotedUids)
     {
@@ -915,10 +906,10 @@ public partial class SpheneHub
         OrganizerUsers: OrganizerUsersFor(e, users),
         PreviewMediaHash: e.PreviewMediaHash);
 
-    /// <summary>Ordered <see cref="UserData"/> projection of an event's
-    /// organizer list - mirrors <c>OrganizerUids</c> order (first = creator);
-    /// unresolved uids carry an empty alias so the client shows the neutral
-    /// fallback instead of a raw identifier.</summary>
+    /// <summary>
+    /// Ordered <see cref="UserData"/> projection of the organizer list (first = creator);
+    /// unresolved uids carry empty alias for the neutral client fallback.
+    /// </summary>
     private static List<UserData>? OrganizerUsersFor(SyncshellCommunityEvent e,
         IReadOnlyDictionary<string, UserData>? users)
     {
@@ -943,14 +934,13 @@ public partial class SpheneHub
         return users.ToDictionary(u => u.UID, u => u.ToUserData(), StringComparer.Ordinal);
     }
 
-    /// <summary>Serialized <see cref="EventDestinationKind.None"/> marker -
-    /// stored on exception rows to mean "explicitly no destination for this
-    /// date", distinct from null (inherit the series).</summary>
+    /// <summary>
+    /// Serialized <see cref="EventDestinationKind.None"/> marker on exception rows -
+    /// "explicitly no destination for this date", distinct from null (inherit).
+    /// </summary>
     private const string ExplicitNoneDestinationJson = "{\"Kind\":0}";
 
-    /// <summary>Sanitizes + serializes a destination for storage - null DTOs,
-    /// <see cref="EventDestinationKind.None"/> and invalid input all normalize
-    /// to null (no stored destination).</summary>
+    /// <summary>Sanitizes + serializes a destination for storage; null, None and invalid input all normalize to null.</summary>
     private static string? SerializeDestinationJson(EventDestinationDto? dto)
         => EventDestinationValidator.Sanitize(dto) is { } clean
             ? JsonSerializer.Serialize(clean) : null;
@@ -977,9 +967,10 @@ public partial class SpheneHub
         }
     }
 
-    /// <summary>Resolves an occurrence's effective destination: no exception →
-    /// series value; exception without a destination override → series value;
-    /// explicit-none sentinel → null; override → the override.</summary>
+    /// <summary>
+    /// Resolves an occurrence's effective destination: no exception or no override = series value;
+    /// explicit-none sentinel = null; override = the override.
+    /// </summary>
     private static EventDestinationDto? ResolveOccurrenceDestination(
         SyncshellCommunityEventException? ex, EventDestinationDto? seriesDestination)
     {
@@ -990,9 +981,10 @@ public partial class SpheneHub
         return DeserializeDestinationJson(ex.DestinationJson);
     }
 
-    /// <summary>The exception row's raw destination payload for editors:
-    /// null when absent (inherit) or corrupt; a <see cref="EventDestinationKind.None"/>
-    /// DTO for the explicit-clear sentinel; the override otherwise.</summary>
+    /// <summary>
+    /// The exception row's raw destination for editors: null when absent/corrupt, a None DTO for the explicit-clear sentinel,
+    /// the override otherwise.
+    /// </summary>
     private static EventDestinationDto? ResolveOccurrenceDestinationOverride(
         SyncshellCommunityEventException? ex)
     {

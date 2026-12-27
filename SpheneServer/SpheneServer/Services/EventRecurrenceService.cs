@@ -4,17 +4,10 @@ using SpheneShared.Models;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Expands <see cref="SyncshellCommunityEvent.RecurrenceRule"/> into concrete
-/// occurrences. Grammar is a strict RRULE subset -
-/// <c>FREQ=DAILY|WEEKLY|MONTHLY;INTERVAL=n;COUNT=n;UNTIL=utc;BYDAY=SU,MO,…</c> -
-/// parsed defensively: anything unparseable means "no recurrence" so a bad
-/// string can never generate garbage occurrences.
-///
-/// DST: series anchor on their <em>local</em> wall-clock time inside
-/// <see cref="SyncshellCommunityEvent.TimezoneId"/> - a 19:00 Europe/Berlin
-/// weekly stays 19:00 across DST while its UTC instant shifts.
-/// Expansion is hard-capped (<see cref="MaxOccurrences"/>) so a series can
-/// never produce unbounded results.
+/// Expands <see cref="SyncshellCommunityEvent.RecurrenceRule"/> into occurrences -
+/// strict RRULE subset parsed defensively.
+/// Series anchor on wall-clock in <see cref="SyncshellCommunityEvent.TimezoneId"/> so DST shifts only the UTC instant;
+/// hard-capped.
 /// </summary>
 public static class EventRecurrenceService
 {
@@ -94,12 +87,7 @@ public static class EventRecurrenceService
         return string.Join(';', parts);
     }
 
-    /// <summary>
-    /// Expands occurrences of <paramref name="evt"/> inside [fromUtc, toUtc).
-    /// Non-recurring events contribute at most one row (the event itself when
-    /// it intersects the window). Occurrence end stays a fixed duration offset
-    /// from the original start/end delta.
-    /// </summary>
+    /// <summary>Expands occurrences of <paramref name="evt"/> inside [fromUtc, toUtc); non-recurring events contribute at most one row.</summary>
     public static List<Occurrence> Expand(SyncshellCommunityEvent evt,
         DateTime fromUtc, DateTime toUtc, int cap = MaxOccurrences)
     {
@@ -120,8 +108,8 @@ public static class EventRecurrenceService
         var untilUtc = spec.UntilUtc;
         var produced = 0;
 
-        // Candidate local "series days": for weekly+BYDAY we enumerate the
-        // matching weekdays; otherwise a step per interval from the anchor.
+        // Candidate local "series days":
+        // for weekly+BYDAY we enumerate the matching weekdays. Otherwise a step per interval from the anchor.
         var cursorLocal = localStart.Date; // anchor keeps its wall time
         var anchorTime = localStart.TimeOfDay;
         var hardStop = toUtc.AddDays(370); // safety net for window+until math
@@ -215,8 +203,8 @@ public static class EventRecurrenceService
     {
         if (local.Kind == DateTimeKind.Unspecified)
             local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
-        // Ambiguous wall times (fall-back hour) map to the earlier instant;
-        // invalid times (spring-forward gap) shift to the zone's next valid.
+        // Ambiguous wall times (fall-back hour) map to the earlier instant. Invalid times (spring-forward gap) shift to the
+        // zone's next valid.
         if (zone.IsInvalidTime(local))
             local = local.AddHours(1);
         return TimeZoneInfo.ConvertTimeToUtc(local, zone);

@@ -1,9 +1,9 @@
 namespace SpheneShared.Utils;
 
-/// <summary>Startup self-check for file logging: the Karambolo file provider
-/// swallows write errors, so an unwritable logs directory fails silently.
-/// This probe writes/deletes a marker file and reports the result on stdout
-/// so `docker logs` shows why file logging works or not.</summary>
+/// <summary>
+/// Startup self-check for file logging - the file provider swallows write errors,
+/// so the probe writes/deletes a marker and reports to stdout.
+/// </summary>
 public static class FileLoggingProbe
 {
     public static void Check(string rootPath)

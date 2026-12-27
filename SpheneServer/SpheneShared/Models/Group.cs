@@ -13,9 +13,8 @@ public class Group
     [MaxLength(50)]
     public string Alias { get; set; }
     /// <summary>
-    /// How new members may join - <see cref="SyncshellJoinPolicy.PasswordProtected"/>
-    /// keeps the original password/temp-invite behavior for existing rows.
-    /// <see cref="InvitesEnabled"/>=false always overrides to effectively Closed.
+    /// How new members may join; <see cref="SyncshellJoinPolicy.PasswordProtected"/> keeps legacy behavior for existing rows,
+    /// <see cref="InvitesEnabled"/>=false overrides to Closed.
     /// </summary>
     public SyncshellJoinPolicy JoinPolicy { get; set; } = SyncshellJoinPolicy.PasswordProtected;
     public bool InvitesEnabled { get; set; }

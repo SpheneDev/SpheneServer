@@ -9,11 +9,8 @@ using Microsoft.EntityFrameworkCore;
 namespace SpheneServer.Services;
 
 /// <summary>
-/// Single write path for announcements · the hub admin methods and the
-/// internal REST controller both validate and persist through this service so
-/// validation rules, the publish-push contract (drafts never broadcast) and
-/// the change broadcasts stay identical no matter which surface authored
-/// the row.
+/// Single write path for announcements - hub methods and the REST controller both validate and persist here so rules,
+/// the draft-never-broadcast contract and change broadcasts stay identical.
 /// </summary>
 public class AnnouncementWriter
 {
@@ -91,8 +88,8 @@ public class AnnouncementWriter
     }
 
     /// <summary>
-    /// Staff view of every live row · drafts included, pinned first, then by
-    /// last touch. Callers must gate on admin/moderator before invoking.
+    /// Staff view of every live row · drafts included, pinned first, then by last touch.
+    /// Callers must gate on admin/moderator before invoking.
     /// </summary>
     public async Task<IReadOnlyList<AnnouncementDto>> ListAllAsync(int skip, int take)
     {
@@ -144,9 +141,8 @@ public class AnnouncementWriter
     }
 
     /// <summary>
-    /// Updates a row · a draft becoming visible for the first time restamps
-    /// <c>PublishedAt</c> and broadcasts the publish event; every other edit
-    /// just broadcasts <c>Client_AnnouncementsChanged</c>.
+    /// Updates a row; a first-visible draft restamps <c>PublishedAt</c> and broadcasts publish,
+    /// other edits broadcast <c>Client_AnnouncementsChanged</c>.
     /// </summary>
     public async Task<bool> UpdateAsync(string actorUid, AnnouncementUpsertDto dto)
     {
@@ -227,9 +223,7 @@ public class AnnouncementWriter
             || url.TrimStart().StartsWith("http://", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Banner refs additionally allow uploaded media-store images -
-    /// <c>media:{40-hex}</c>, the content-addressed community-media scheme
-    /// the reader resolves through the media channel.</summary>
+    /// <summary>Banner refs additionally allow uploaded media-store images (<c>media:{40-hex}</c>).</summary>
     private static bool IsValidBannerRef(string url)
     {
         if (IsValidUrl(url)) return true;

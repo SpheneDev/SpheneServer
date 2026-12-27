@@ -27,9 +27,8 @@ namespace SpheneServer.Migrations
                 defaultValue: "");
 
 
-            // Backfill legacy int-kind rows to their canonical chat-emoji
-            // glyphs BEFORE the new PK applies - the kind-per-user uniqueness
-            // carries over because the kind→glyph map is injective.
+            // Backfill legacy int-kind rows to their canonical chat-emoji glyphs BEFORE the new PK applies -
+            // the kind-per-user uniqueness carries over because the kind-to-glyph map is injective.
             migrationBuilder.Sql("""
                 UPDATE community_reactions
                 SET emoji_seq = CASE kind

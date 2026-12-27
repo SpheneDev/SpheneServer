@@ -172,9 +172,8 @@ namespace SpheneServer.Migrations
                 table: "community_media",
                 column: "uploader_uid");
 
-            // Backfill: the status column defaults to Draft(0) but every row
-            // that existed before this migration was live content - map the
-            // legacy IsDraft flag onto the new status so nothing disappears.
+            // Backfill: the status column defaults to Draft(0) but pre-existing rows were live content -
+            // map the legacy IsDraft flag onto the new status so nothing disappears.
             migrationBuilder.Sql(
                 "UPDATE syncshell_community_news SET status = CASE WHEN is_draft THEN 0 ELSE 3 END");
             migrationBuilder.Sql(
