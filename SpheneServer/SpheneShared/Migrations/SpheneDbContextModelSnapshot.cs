@@ -1104,6 +1104,20 @@ namespace SpheneServer.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("CaptureContentType")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("capture_content_type");
+
+                    b.Property<byte[]>("CaptureImage")
+                        .HasColumnType("bytea")
+                        .HasColumnName("capture_image");
+
+                    b.Property<string>("ContentSnapshotJson")
+                        .HasMaxLength(16384)
+                        .HasColumnType("character varying(16384)")
+                        .HasColumnName("content_snapshot_json");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -1112,6 +1126,15 @@ namespace SpheneServer.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)")
                         .HasColumnName("details");
+
+                    b.Property<string>("EvidenceContentType")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("evidence_content_type");
+
+                    b.Property<byte[]>("EvidenceImage")
+                        .HasColumnType("bytea")
+                        .HasColumnName("evidence_image");
 
                     b.Property<string>("GroupGID")
                         .HasMaxLength(40)
@@ -1159,6 +1182,15 @@ namespace SpheneServer.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("target_kind");
 
+                    b.Property<Guid?>("TargetMessageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("target_message_id");
+
+                    b.Property<string>("TargetUid")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("target_uid");
+
                     b.HasKey("Id")
                         .HasName("pk_community_reports");
 
@@ -1168,10 +1200,15 @@ namespace SpheneServer.Migrations
                     b.HasIndex("OwnerUid", "State")
                         .HasDatabaseName("ix_community_reports_owner_uid_state");
 
-                    b.HasIndex("ReporterUid", "TargetKind", "TargetId")
+                    b.HasIndex("TargetUid", "State")
+                        .HasDatabaseName("ix_community_reports_target_uid_state");
+
+                    b.HasIndex("ReporterUid", "TargetKind", "TargetId", "TargetUid", "TargetMessageId")
                         .IsUnique()
-                        .HasDatabaseName("ix_community_reports_reporter_uid_target_kind_target_id")
+                        .HasDatabaseName("ix_community_reports_reporter_uid_target_kind_target_id_target")
                         .HasFilter("state = 0");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("ReporterUid", "TargetKind", "TargetId", "TargetUid", "TargetMessageId"), false);
 
                     b.ToTable("community_reports", (string)null);
                 });
@@ -1697,6 +1734,58 @@ namespace SpheneServer.Migrations
                         .HasDatabaseName("ix_pending_file_transfers_recipient_uid");
 
                     b.ToTable("pending_file_transfers", (string)null);
+                });
+
+            modelBuilder.Entity("SpheneShared.Models.ReportMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AuthorUid")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("author_uid");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("body");
+
+                    b.Property<long?>("CommunityReportId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("community_report_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<bool>("IsStaff")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_staff");
+
+                    b.Property<long?>("SupportReportId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("support_report_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_report_messages");
+
+                    b.HasIndex("AuthorUid")
+                        .HasDatabaseName("ix_report_messages_author_uid");
+
+                    b.HasIndex("CommunityReportId", "CreatedAtUtc")
+                        .HasDatabaseName("ix_report_messages_community_report_id_created_at_utc");
+
+                    b.HasIndex("SupportReportId", "CreatedAtUtc")
+                        .HasDatabaseName("ix_report_messages_support_report_id_created_at_utc");
+
+                    b.ToTable("report_messages", (string)null);
                 });
 
             modelBuilder.Entity("SpheneShared.Models.SupportReport", b =>
@@ -3752,6 +3841,34 @@ namespace SpheneServer.Migrations
                         .HasConstraintName("fk_lodestone_auth_users_user_uid");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("SpheneShared.Models.ReportMessage", b =>
+                {
+                    b.HasOne("SpheneShared.Models.User", "Author")
+                        .WithMany()
+                        .HasForeignKey("AuthorUid")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_report_messages_users_author_uid");
+
+                    b.HasOne("SpheneShared.Models.CommunityReport", "CommunityReport")
+                        .WithMany()
+                        .HasForeignKey("CommunityReportId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_report_messages_community_reports_community_report_id");
+
+                    b.HasOne("SpheneShared.Models.SupportReport", "SupportReport")
+                        .WithMany()
+                        .HasForeignKey("SupportReportId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_report_messages_support_reports_support_report_id");
+
+                    b.Navigation("Author");
+
+                    b.Navigation("CommunityReport");
+
+                    b.Navigation("SupportReport");
                 });
 
             modelBuilder.Entity("SpheneShared.Models.SupportReport", b =>

@@ -19,6 +19,8 @@ public static class CommunityCommentService
         BlogOwner = 1,
         CommunityStaff = 2,
         Platform = 3,
+        /// <summary>Server administrator acting from the global report queue - outranks every scoped hat.</summary>
+        Admin = 4,
     }
 
     public enum ModAction

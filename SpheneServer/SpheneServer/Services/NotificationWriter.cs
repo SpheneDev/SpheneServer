@@ -36,7 +36,9 @@ public class NotificationWriter
 
     /// <summary>
     /// Persists a notification for one recipient and pushes it; skipped (null) when the recipient is unknown,
-    /// muted <paramref name="kind"/>, or the <paramref name="dedupeKey"/> already exists unread.
+    /// muted <paramref name="kind"/>, or an unread notification already carries the <paramref name="dedupeKey"/>.
+    /// A read row with the same dedupeKey is revived in place (refreshed fields, unread, re-pushed) -
+    /// the unique index on (RecipientUID, DedupeKey) forbids a second row.
     /// </summary>
     public async Task<UserNotification?> PushAsync(SpheneDbContext dbContext, string recipientUid,
         UserNotificationKind kind, string title, string? snippet = null, string? actorUid = null,
@@ -52,14 +54,40 @@ public class NotificationWriter
         }
         if ((recipient.NotificationDisabledKinds & (1L << (int)kind)) != 0) return null;
 
-        if (dedupeKey != null && await dbContext.UserNotifications.AnyAsync(n =>
-                n.RecipientUID == recipientUid && n.DedupeKey == dedupeKey).ConfigureAwait(false))
-        {
-            return null;
-        }
-
         var actor = actorUid == null ? null : await dbContext.Users
             .SingleOrDefaultAsync(u => u.UID == actorUid).ConfigureAwait(false);
+        var safeTitle = MarkdownText.TruncateGraphemeSafe(title, TitleMaxLength);
+        var safeSnippet = snippet == null ? null : MarkdownText.TruncateGraphemeSafe(snippet, SnippetMaxLength);
+
+        if (dedupeKey != null)
+        {
+            var existing = await dbContext.UserNotifications
+                .SingleOrDefaultAsync(n => n.RecipientUID == recipientUid
+                    && n.DedupeKey == dedupeKey).ConfigureAwait(false);
+            if (existing is { IsRead: false })
+            {
+                // Unread duplicate - the per-key throttle.
+                return null;
+            }
+            if (existing != null)
+            {
+                // Read row with the same key - revive it (the unique index forbids a second row).
+                existing.Kind = kind;
+                existing.ActorUID = actorUid;
+                existing.GroupGID = groupGid;
+                existing.ContentKind = contentKind;
+                existing.ContentId = contentId;
+                existing.SubContentId = subContentId;
+                existing.TargetUid = targetUid;
+                existing.Title = safeTitle;
+                existing.Snippet = safeSnippet;
+                existing.IsRead = false;
+                existing.CreatedAt = DateTime.UtcNow;
+                await dbContext.SaveChangesAsync().ConfigureAwait(false);
+                await PushNotificationAsync(recipientUid, existing, actor).ConfigureAwait(false);
+                return existing;
+            }
+        }
 
         var notification = new UserNotification
         {
@@ -71,14 +99,20 @@ public class NotificationWriter
             ContentId = contentId,
             SubContentId = subContentId,
             TargetUid = targetUid,
-            Title = MarkdownText.TruncateGraphemeSafe(title, TitleMaxLength),
-            Snippet = snippet == null ? null : MarkdownText.TruncateGraphemeSafe(snippet, SnippetMaxLength),
+            Title = safeTitle,
+            Snippet = safeSnippet,
             DedupeKey = dedupeKey,
             CreatedAt = DateTime.UtcNow
         };
         dbContext.UserNotifications.Add(notification);
         await dbContext.SaveChangesAsync().ConfigureAwait(false);
+        await PushNotificationAsync(recipientUid, notification, actor).ConfigureAwait(false);
+        return notification;
+    }
 
+    private async Task PushNotificationAsync(string recipientUid,
+        UserNotification notification, User? actor)
+    {
         try
         {
             await _hubContext.Clients.User(recipientUid)
@@ -89,7 +123,6 @@ public class NotificationWriter
             _logger.LogWarning(ex, "Notification push failed for {uid} · row {id} is persisted",
                 recipientUid, notification.Id);
         }
-        return notification;
     }
 
     /// <summary>

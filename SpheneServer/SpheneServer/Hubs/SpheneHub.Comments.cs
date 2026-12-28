@@ -446,45 +446,94 @@ public partial class SpheneHub
     public async Task<bool> ReportContent(ReportCreateDto dto)
     {
         _logger.LogCall(SpheneHubLogger.Args(dto));
-        var (commentKind, hostId) = dto.TargetKind switch
-        {
-            ReportTargetKind.Comment => ((CommentTargetKind?)null, 0L),
-            ReportTargetKind.News => (CommentTargetKind.News, dto.TargetId),
-            ReportTargetKind.Event => (CommentTargetKind.Event, dto.TargetId),
-            ReportTargetKind.Blog => (CommentTargetKind.Blog, dto.TargetId),
-            _ => ((CommentTargetKind?)null, 0L),
-        };
 
-        string? groupGid = null, ownerUid = null;
-        if (dto.TargetKind == ReportTargetKind.Comment)
+        var evidence = await DecodeReportImageAsync(dto.EvidenceImageBase64,
+            dto.EvidenceContentType).ConfigureAwait(false);
+        if (dto.EvidenceImageBase64 != null && evidence == null) return false;
+        var capture = await DecodeReportImageAsync(dto.CaptureImageBase64,
+            dto.CaptureContentType).ConfigureAwait(false);
+        if (dto.CaptureImageBase64 != null && capture == null) return false;
+        var snapshotJson = NormalizeSnapshotJson(dto.ContentSnapshotJson);
+        if (snapshotJson == null) return false; // the content snapshot is mandatory
+
+        string? groupGid = null, ownerUid = null, targetUid = null;
+        Guid? targetMessageId = null;
+        switch (dto.TargetKind)
         {
-            var comment = await DbContext.CommunityComments.AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == dto.TargetId).ConfigureAwait(false);
-            if (comment == null) return false;
-            var access = await ResolveCommentTargetAsync((CommentTargetKind)comment.TargetKind,
-                comment.TargetId, dto.OwnerUid, dto.Group?.GID).ConfigureAwait(false);
-            if (!access.CanView) return false; // invisible target → no existence leak
-            groupGid = comment.GroupGID;
-            ownerUid = comment.OwnerUid;
-        }
-        else
-        {
-            var access = await ResolveCommentTargetAsync(commentKind!.Value, hostId,
-                dto.OwnerUid, dto.Group?.GID).ConfigureAwait(false);
-            if (!access.CanView) return false;
-            groupGid = access.GroupGid;
-            ownerUid = access.OwnerUid;
+            case ReportTargetKind.Comment:
+            {
+                var comment = await DbContext.CommunityComments.AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == dto.TargetId).ConfigureAwait(false);
+                if (comment == null) return false;
+                var access = await ResolveCommentTargetAsync((CommentTargetKind)comment.TargetKind,
+                    comment.TargetId, dto.OwnerUid, dto.Group?.GID).ConfigureAwait(false);
+                if (!access.CanView) return false; // invisible target → no existence leak
+                groupGid = comment.GroupGID;
+                ownerUid = comment.OwnerUid;
+                break;
+            }
+            case ReportTargetKind.News:
+            case ReportTargetKind.Event:
+            case ReportTargetKind.Blog:
+            {
+                var commentKind = dto.TargetKind switch
+                {
+                    ReportTargetKind.News => CommentTargetKind.News,
+                    ReportTargetKind.Event => CommentTargetKind.Event,
+                    _ => CommentTargetKind.Blog,
+                };
+                var access = await ResolveCommentTargetAsync(commentKind, dto.TargetId,
+                    dto.OwnerUid, dto.Group?.GID).ConfigureAwait(false);
+                if (!access.CanView) return false;
+                groupGid = access.GroupGid;
+                ownerUid = access.OwnerUid;
+                break;
+            }
+            case ReportTargetKind.Profile:
+            {
+                targetUid = dto.TargetUid?.Trim();
+                if (string.IsNullOrEmpty(targetUid) || targetUid.Length > 64) return false;
+                var exists = await DbContext.Users.AsNoTracking()
+                    .AnyAsync(u => u.UID == targetUid).ConfigureAwait(false);
+                if (!exists) return false;
+                ownerUid = targetUid; // reported party - platform scope
+                break;
+            }
+            case ReportTargetKind.ChatMessage:
+            {
+                if (dto.TargetMessageId is not { } messageId) return false;
+                var msg = await DbContext.ChatMessages.AsNoTracking()
+                    .Where(m => m.Id == messageId)
+                    .Select(m => new { m.SenderUID, m.RecipientUID })
+                    .FirstOrDefaultAsync().ConfigureAwait(false);
+                // Only the recipient may report - the reported party is the sender.
+                if (msg == null
+                    || !string.Equals(msg.RecipientUID, UserUID, StringComparison.Ordinal)) return false;
+                targetUid = msg.SenderUID;
+                targetMessageId = messageId;
+                ownerUid = msg.SenderUID;
+                break;
+            }
+            default:
+                return false;
         }
 
         var report = new CommunityReport
         {
             TargetKind = (int)dto.TargetKind,
             TargetId = dto.TargetId,
+            TargetUid = targetUid,
+            TargetMessageId = targetMessageId,
             GroupGID = groupGid,
             OwnerUid = ownerUid,
             ReporterUid = UserUID,
             Reason = (int)dto.Reason,
             Details = dto.Details?.Trim(),
+            EvidenceImage = evidence?.Bytes,
+            EvidenceContentType = evidence?.ContentType,
+            CaptureImage = capture?.Bytes,
+            CaptureContentType = capture?.ContentType,
+            ContentSnapshotJson = snapshotJson,
             State = (int)ReportState.Open,
             CreatedAt = DateTime.UtcNow,
         };
@@ -501,7 +550,73 @@ public partial class SpheneHub
         {
             return true; // duplicate open report - the unique index already deduped
         }
+        await NotifyAdminsContentReportCreatedAsync(report).ConfigureAwait(false);
         return true;
+    }
+
+    private sealed record ReportEvidence(byte[] Bytes, string ContentType);
+
+    private const int ReportEvidenceMaxBytes = 4 * 1024 * 1024;
+    private const int ReportEvidenceMaxDimension = 2560;
+    private static readonly HashSet<string> ReportEvidenceContentTypes =
+        new(StringComparer.OrdinalIgnoreCase) { "image/webp", "image/png", "image/jpeg" };
+
+    /// <summary>
+    /// Validates one report image (auto-capture or manual evidence): strict base64, byte +
+    /// dimension caps and a real image format that matches the declared content type.
+    /// Null = absent OR invalid - callers distinguish via the DTO field's presence.
+    /// </summary>
+    private async Task<ReportEvidence?> DecodeReportImageAsync(string? imageBase64, string? declaredContentType)
+    {
+        if (string.IsNullOrEmpty(imageBase64)) return null;
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(imageBase64); }
+        catch (FormatException) { return null; }
+        if (bytes.Length == 0 || bytes.Length > ReportEvidenceMaxBytes) return null;
+        var contentType = declaredContentType?.Trim() ?? string.Empty;
+        if (!ReportEvidenceContentTypes.Contains(contentType)) return null;
+        try
+        {
+            using var ms = new MemoryStream(bytes);
+            var format = await SixLabors.ImageSharp.Image.DetectFormatAsync(ms).ConfigureAwait(false);
+            if (format == null || !format.MimeTypes.Contains(contentType, StringComparer.OrdinalIgnoreCase))
+                return null;
+            ms.Position = 0;
+            var info = await SixLabors.ImageSharp.Image.IdentifyAsync(ms).ConfigureAwait(false);
+            if (info == null || info.Width > ReportEvidenceMaxDimension
+                || info.Height > ReportEvidenceMaxDimension) return null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        return new(bytes, contentType);
+    }
+
+    private const int ReportSnapshotMaxChars = 16384;
+
+    /// <summary>The content snapshot is the in-content source of truth - required on every
+    /// report. Must be non-empty, bounded and parseable JSON; stored verbatim once valid.</summary>
+    private static string? NormalizeSnapshotJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        var trimmed = json.Trim();
+        if (trimmed.Length > ReportSnapshotMaxChars) return null;
+        try { using var _ = System.Text.Json.JsonDocument.Parse(trimmed); }
+        catch (System.Text.Json.JsonException) { return null; }
+        return trimmed;
+    }
+
+    /// <summary>Admin inbox push - mirrors the support-report fan-out; metadata + snippet only.</summary>
+    private async Task NotifyAdminsContentReportCreatedAsync(CommunityReport report)
+    {
+        var adminUids = await DbContext.Users.AsNoTracking().Where(u => u.IsAdmin)
+            .Select(u => u.UID).ToListAsync().ConfigureAwait(false);
+        if (adminUids.Count == 0) return;
+        var mapped = await MapReportsAsync([report]).ConfigureAwait(false);
+        if (mapped.Count == 0) return;
+        await Clients.Users(adminUids).Client_AdminContentReportCreated(mapped[0])
+            .ConfigureAwait(false);
     }
 
     /// <summary>Community moderation queue - open reports for one shell.</summary>
@@ -749,11 +864,11 @@ public partial class SpheneHub
     }
 
     /// <summary>Platform-moderator check - the existing User.IsModerator flag,
-    /// no invented role.</summary>
+    /// no invented role. Administrators always satisfy the platform hat.</summary>
     private async Task<bool> IsPlatformModeratorAsync()
     {
         return await DbContext.Users.AsNoTracking()
-            .AnyAsync(u => u.UID == UserUID && u.IsModerator).ConfigureAwait(false);
+            .AnyAsync(u => u.UID == UserUID && (u.IsModerator || u.IsAdmin)).ConfigureAwait(false);
     }
 
     private static CommentTargetAccess Denied(CommentTargetKind kind, long id) =>
@@ -828,6 +943,7 @@ public partial class SpheneHub
     {
         var reporterUids = rows.Select(r => r.ReporterUid)
             .Concat(rows.Where(r => r.ResolvedByUid != null).Select(r => r.ResolvedByUid!))
+            .Concat(rows.Where(r => r.TargetUid != null).Select(r => r.TargetUid!))
             .Distinct().ToList();
         var users = await DbContext.Users.AsNoTracking()
             .Where(u => reporterUids.Contains(u.UID)).ToListAsync().ConfigureAwait(false);
@@ -835,20 +951,82 @@ public partial class SpheneHub
 
         var commentIds = rows.Where(r => r.TargetKind == (int)ReportTargetKind.Comment)
             .Select(r => r.TargetId).ToList();
-        var comments = await DbContext.CommunityComments.AsNoTracking()
-            .Where(c => commentIds.Contains(c.Id)).ToListAsync().ConfigureAwait(false);
+        var comments = commentIds.Count == 0 ? []
+            : await DbContext.CommunityComments.AsNoTracking()
+                .Where(c => commentIds.Contains(c.Id)).ToListAsync().ConfigureAwait(false);
+        var commentsById = comments.ToDictionary(c => c.Id);
         var snippetById = comments.ToDictionary(c => c.Id,
             c => c.State == (int)CommentState.Visible
                 ? Utils.MarkdownText.TruncateGraphemeSafe(c.Body, 120)
                 : $"[{(CommentState)c.State}]");
 
-        return rows.Select(r => new CommunityReportDto(
-            r.Id, (ReportTargetKind)r.TargetKind, r.TargetId, r.GroupGID,
-            byUid.GetValueOrDefault(r.ReporterUid), (ReportReason)r.Reason, r.Details,
-            (ReportState)r.State,
-            r.ResolvedByUid != null ? byUid.GetValueOrDefault(r.ResolvedByUid) : null,
-            r.ResolvedAt, r.ResolutionNote, r.CreatedAt,
-            snippetById.GetValueOrDefault(r.TargetId))).ToList();
+        var newsIds = rows.Where(r => r.TargetKind == (int)ReportTargetKind.News)
+            .Select(r => r.TargetId).ToList();
+        var newsTitles = newsIds.Count == 0 ? []
+            : await DbContext.SyncshellCommunityNews.AsNoTracking()
+                .Where(n => newsIds.Contains(n.Id))
+                .ToDictionaryAsync(n => n.Id, n => n.Title).ConfigureAwait(false);
+        var eventIds = rows.Where(r => r.TargetKind == (int)ReportTargetKind.Event)
+            .Select(r => r.TargetId).ToList();
+        var eventTitles = eventIds.Count == 0 ? []
+            : await DbContext.SyncshellCommunityEvents.AsNoTracking()
+                .Where(e => eventIds.Contains(e.Id))
+                .ToDictionaryAsync(e => e.Id, e => e.Title).ConfigureAwait(false);
+        var blogIds = rows.Where(r => r.TargetKind == (int)ReportTargetKind.Blog)
+            .Select(r => r.TargetId).ToList();
+        var blogTitles = blogIds.Count == 0 ? []
+            : await DbContext.UserProfileBlogPosts.AsNoTracking()
+                .Where(b => blogIds.Contains(b.Id))
+                .ToDictionaryAsync(b => b.Id, b => b.Title).ConfigureAwait(false);
+        var messageIds = rows.Where(r => r.TargetKind == (int)ReportTargetKind.ChatMessage
+                && r.TargetMessageId != null)
+            .Select(r => r.TargetMessageId!.Value).ToList();
+        var messageMeta = messageIds.Count == 0 ? []
+            : await DbContext.ChatMessages.AsNoTracking()
+                .Where(m => messageIds.Contains(m.Id))
+                .ToDictionaryAsync(m => m.Id, m => new { m.SenderUID, m.RecipientUID, m.SentAt, m.Kind })
+                .ConfigureAwait(false);
+
+        string? Snippet(CommunityReport r) => r.TargetKind switch
+        {
+            (int)ReportTargetKind.Comment => snippetById.GetValueOrDefault(r.TargetId),
+            (int)ReportTargetKind.News => newsTitles.TryGetValue(r.TargetId, out var t) ? $"News · {t}" : null,
+            (int)ReportTargetKind.Event => eventTitles.TryGetValue(r.TargetId, out var t) ? $"Event · {t}" : null,
+            (int)ReportTargetKind.Blog => blogTitles.TryGetValue(r.TargetId, out var t) ? $"Chronicle · {t}" : null,
+            (int)ReportTargetKind.Profile => r.TargetUid != null
+                ? $"Profile · {byUid.GetValueOrDefault(r.TargetUid)?.AliasOrUID ?? r.TargetUid}" : null,
+            (int)ReportTargetKind.ChatMessage => r.TargetMessageId != null
+                && messageMeta.TryGetValue(r.TargetMessageId.Value, out var m)
+                    ? $"Sealed chat · sent {m.SentAt:yyyy-MM-dd HH:mm} UTC"
+                    : "Sealed chat",
+            _ => null,
+        };
+
+        return rows.Select(r =>
+        {
+            ReportTargetKind? parentKind = null;
+            long? parentId = null;
+            if (r.TargetKind == (int)ReportTargetKind.Comment
+                && commentsById.TryGetValue(r.TargetId, out var host))
+            {
+                parentKind = (CommentTargetKind)host.TargetKind switch
+                {
+                    CommentTargetKind.News => ReportTargetKind.News,
+                    CommentTargetKind.Event => ReportTargetKind.Event,
+                    _ => ReportTargetKind.Blog,
+                };
+                parentId = host.TargetId;
+            }
+            return new CommunityReportDto(
+                r.Id, (ReportTargetKind)r.TargetKind, r.TargetId, r.GroupGID,
+                byUid.GetValueOrDefault(r.ReporterUid), (ReportReason)r.Reason, r.Details,
+                (ReportState)r.State,
+                r.ResolvedByUid != null ? byUid.GetValueOrDefault(r.ResolvedByUid) : null,
+                r.ResolvedAt, r.ResolutionNote, r.CreatedAt,
+                Snippet(r), r.TargetUid, r.TargetMessageId, r.OwnerUid,
+                parentKind, parentId, r.CaptureImage != null, r.EvidenceImage != null,
+                r.ContentSnapshotJson);
+        }).ToList();
     }
 
     /// <summary>

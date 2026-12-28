@@ -101,6 +101,7 @@ public class SpheneDbContext : DbContext
     public DbSet<SyncshellFavorite> SyncshellFavorites { get; set; }
     public DbSet<UserFollow> UserFollows { get; set; }
     public DbSet<SupportReport> SupportReports { get; set; }
+    public DbSet<ReportMessage> ReportMessages { get; set; }
 
     protected override void OnModelCreating(ModelBuilder mb)
     {
@@ -395,10 +396,26 @@ public class SpheneDbContext : DbContext
             .HasForeignKey(r => r.ReporterUid).OnDelete(DeleteBehavior.Cascade);
         // One OPEN report per reporter per target -
         // resolved reports may be re-filed. The partial unique index is the dedupe authority.
-        mb.Entity<CommunityReport>().HasIndex(r => new { r.ReporterUid, r.TargetKind, r.TargetId })
-            .IsUnique().HasFilter("state = 0");
+        // TargetUid/TargetMessageId join the key so uid/guid-keyed targets (Profile,
+        // ChatMessage) dedupe per real target instead of collapsing on TargetId=0;
+        // NULLS NOT DISTINCT keeps NULL = NULL for the classic id-keyed kinds.
+        mb.Entity<CommunityReport>().HasIndex(r => new { r.ReporterUid, r.TargetKind, r.TargetId, r.TargetUid, r.TargetMessageId })
+            .IsUnique().HasFilter("state = 0").AreNullsDistinct(false);
         mb.Entity<CommunityReport>().HasIndex(r => new { r.GroupGID, r.State });
         mb.Entity<CommunityReport>().HasIndex(r => new { r.OwnerUid, r.State });
+        mb.Entity<CommunityReport>().HasIndex(r => new { r.TargetUid, r.State });
+
+        mb.Entity<ReportMessage>().ToTable("report_messages");
+        mb.Entity<ReportMessage>().HasKey(m => m.Id);
+        // Exactly one parent FK is set - one message table covers both report families.
+        mb.Entity<ReportMessage>().HasOne(m => m.CommunityReport).WithMany()
+            .HasForeignKey(m => m.CommunityReportId).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<ReportMessage>().HasOne(m => m.SupportReport).WithMany()
+            .HasForeignKey(m => m.SupportReportId).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<ReportMessage>().HasOne(m => m.Author).WithMany()
+            .HasForeignKey(m => m.AuthorUid).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<ReportMessage>().HasIndex(m => new { m.CommunityReportId, m.CreatedAtUtc });
+        mb.Entity<ReportMessage>().HasIndex(m => new { m.SupportReportId, m.CreatedAtUtc });
 
         mb.Entity<CommunityModerationLog>().ToTable("community_moderation_log");
         mb.Entity<CommunityModerationLog>().HasKey(l => l.Id);

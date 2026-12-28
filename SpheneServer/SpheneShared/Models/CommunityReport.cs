@@ -14,6 +14,37 @@ public class CommunityReport
     public int TargetKind { get; set; }
     public long TargetId { get; set; }
 
+    /// <summary>Uid-keyed target - Profile reports carry the reported user's uid,
+    /// ChatMessage reports the message sender's uid.</summary>
+    [MaxLength(64)]
+    public string? TargetUid { get; set; }
+
+    /// <summary>chat_messages row id for ChatMessage reports.</summary>
+    public Guid? TargetMessageId { get; set; }
+
+    /// <summary>Reporter-attached evidence capture (bounded, server-validated);
+    /// the only review material for ChatMessage reports - fetched on demand,
+    /// never embedded in queue rows.</summary>
+    public byte[]? EvidenceImage { get; set; }
+
+    /// <summary>MIME type of <see cref="EvidenceImage"/> (image/webp, image/png, image/jpeg).</summary>
+    [MaxLength(32)]
+    public string? EvidenceContentType { get; set; }
+
+    /// <summary>Automatic screenshot of the reported region captured at click
+    /// time - the visual source of truth. Fetched on demand, never in queue rows.</summary>
+    public byte[]? CaptureImage { get; set; }
+
+    /// <summary>MIME type of <see cref="CaptureImage"/>.</summary>
+    [MaxLength(32)]
+    public string? CaptureContentType { get; set; }
+
+    /// <summary>Structured snapshot of the reported content as the reporter saw
+    /// it (client-built JSON: comment body, post title/body, profile bio or the
+    /// decrypted chat message) - the in-content source of truth.</summary>
+    [MaxLength(16384)]
+    public string? ContentSnapshotJson { get; set; }
+
     [MaxLength(40)]
     public string? GroupGID { get; set; }
     public Group? Group { get; set; }

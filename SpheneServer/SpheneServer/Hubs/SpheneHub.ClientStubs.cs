@@ -80,6 +80,12 @@ namespace SpheneServer.Hubs
         => throw new PlatformNotSupportedException();
         public Task Client_AdminSupportReportDeleted(Sphene.API.Dto.Support.SupportReportDeletedDto dto)
         => throw new PlatformNotSupportedException();
+        public Task Client_AdminContentReportCreated(Sphene.API.Dto.Group.CommunityReportDto dto)
+        => throw new PlatformNotSupportedException();
+        public Task Client_ReportMessageAdded(Sphene.API.Dto.Group.ReportThreadMessageDto message)
+        => throw new PlatformNotSupportedException();
+        public Task Client_AdminReportMessageAdded(Sphene.API.Dto.Group.ReportThreadMessageDto message)
+        => throw new PlatformNotSupportedException();
 
     public Task Client_AnnouncementsChanged() => throw new PlatformNotSupportedException("Calling clientside method on server not supported");
         public Task Client_CommunityChanged(CommunityChangedDto dto) => throw new PlatformNotSupportedException("Calling clientside method on server not supported");
