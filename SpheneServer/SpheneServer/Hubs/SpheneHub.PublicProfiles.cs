@@ -54,6 +54,32 @@ public partial class SpheneHub
             .Select(b => b.UserUID == UserUID ? b.BlockedUserUID : b.UserUID)
             .ToListAsync().ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
 
+    /// <summary>Slim projection shared by search and suggestions.</summary>
+    private sealed record PublicRow(string Uid, string? Alias, string? DisplayName,
+        bool IsNsfw, string? MediaHash, int Visibility, int Audience);
+
+    /// <summary>
+    /// Rows to wire DTOs: resolves the caller's follow flags for the emitted uids and
+    /// masks the avatar unless its section tier is Everyone - hidden and friends-only
+    /// pictures both fall back to the placeholder.
+    /// </summary>
+    private async Task<List<PublicProfileSummaryDto>> ToPublicSummariesAsync(
+        List<PublicRow> rows)
+    {
+        var uids = rows.Select(r => r.Uid).ToList();
+        var following = (await DbContext.UserFollows.AsNoTracking()
+            .Where(f => f.FollowerUID == UserUID && uids.Contains(f.TargetUID))
+            .Select(f => f.TargetUID).ToListAsync().ConfigureAwait(false))
+            .ToHashSet(StringComparer.Ordinal);
+
+        return rows.Select(r => new PublicProfileSummaryDto(
+            new UserData(r.Uid, r.Alias, false, r.DisplayName),
+            ProfileAudience.GetTier(r.Visibility, r.Audience,
+                    ProfileVisibility.HideProfilePicture) == ProfileAudienceTier.Everyone
+                ? r.MediaHash : null,
+            r.IsNsfw, following.Contains(r.Uid))).ToList();
+    }
+
     [Authorize(Policy = "Identified")]
     public async Task<List<PublicProfileSummaryDto>> UserSearchPublicProfiles(
         PublicProfileSearchDto dto)
@@ -73,31 +99,49 @@ public partial class SpheneHub
             .Join(DbContext.UserProfileData.AsNoTracking()
                 .Where(p => p.PublicProfileOptIn && !p.ProfileDisabled && !p.FlaggedForReport),
                 u => u.UID, p => p.UserUID,
-                (u, p) => new
-                {
-                    u.UID, u.Alias, u.DisplayName, p.IsNSFW, p.ProfileImageMediaHash,
-                    p.ProfileVisibility, p.ProfileAudience,
-                })
-            .Where(r => r.UID != UserUID && !blocked.Contains(r.UID))
-            .OrderBy(r => r.DisplayName ?? r.Alias ?? r.UID)
-            .ThenBy(r => r.UID)
+                (u, p) => new PublicRow(u.UID, u.Alias, u.DisplayName, p.IsNSFW,
+                    p.ProfileImageMediaHash, p.ProfileVisibility, p.ProfileAudience))
+            .Where(r => r.Uid != UserUID && !blocked.Contains(r.Uid))
+            .OrderBy(r => r.DisplayName ?? r.Alias ?? r.Uid)
+            .ThenBy(r => r.Uid)
             .Skip(skip).Take(take)
             .ToListAsync().ConfigureAwait(false);
 
-        var uids = rows.Select(r => r.UID).ToList();
-        var following = (await DbContext.UserFollows.AsNoTracking()
-            .Where(f => f.FollowerUID == UserUID && uids.Contains(f.TargetUID))
-            .Select(f => f.TargetUID).ToListAsync().ConfigureAwait(false))
-            .ToHashSet(StringComparer.Ordinal);
+        return await ToPublicSummariesAsync(rows).ConfigureAwait(false);
+    }
 
-        // The avatar only ships when its section tier is Everyone - hidden
-        // and friends-only pictures both fall back to the placeholder.
-        return rows.Select(r => new PublicProfileSummaryDto(
-            new UserData(r.UID, r.Alias, false, r.DisplayName),
-            ProfileAudience.GetTier(r.ProfileVisibility, r.ProfileAudience,
-                    ProfileVisibility.HideProfilePicture) == ProfileAudienceTier.Everyone
-                ? r.ProfileImageMediaHash : null,
-            r.IsNSFW, following.Contains(r.UID))).ToList();
+    /// <summary>
+    /// Uniform random pick over the same eligibility gate search applies - the unsearched
+    /// People tab offers a few profiles instead of an empty prompt. Uids are sampled
+    /// in memory (provider-agnostic), then only the picked rows load the projection.
+    /// </summary>
+    [Authorize(Policy = "Identified")]
+    public async Task<List<PublicProfileSummaryDto>> UserGetPublicProfileSuggestions(int take)
+    {
+        _logger.LogCall(SpheneHubLogger.Args(take));
+        take = Math.Clamp(take, 1, PublicProfileSearchTakeMax);
+        var blocked = await CallerBlockSetAsync().ConfigureAwait(false);
+
+        var pool = await DbContext.UserProfileData.AsNoTracking()
+            .Where(p => p.PublicProfileOptIn && !p.ProfileDisabled && !p.FlaggedForReport
+                && p.UserUID != UserUID)
+            .Select(p => p.UserUID)
+            .ToListAsync().ConfigureAwait(false);
+        var picked = pool.Where(u => !blocked.Contains(u))
+            .OrderBy(_ => Random.Shared.Next())
+            .Take(take)
+            .ToHashSet(StringComparer.Ordinal);
+        if (picked.Count == 0) return [];
+
+        var rows = await DbContext.Users.AsNoTracking()
+            .Where(u => picked.Contains(u.UID))
+            .Join(DbContext.UserProfileData.AsNoTracking()
+                .Where(p => p.PublicProfileOptIn && !p.ProfileDisabled && !p.FlaggedForReport),
+                u => u.UID, p => p.UserUID,
+                (u, p) => new PublicRow(u.UID, u.Alias, u.DisplayName, p.IsNSFW,
+                    p.ProfileImageMediaHash, p.ProfileVisibility, p.ProfileAudience))
+            .ToListAsync().ConfigureAwait(false);
+        return await ToPublicSummariesAsync(rows).ConfigureAwait(false);
     }
 
     [Authorize(Policy = "Identified")]

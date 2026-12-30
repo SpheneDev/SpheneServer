@@ -700,7 +700,14 @@ public partial class SpheneHub
         var isSelf = string.Equals(image.UserUID, UserUID, StringComparison.Ordinal);
         if (!isSelf && !allUserPairs.Contains(image.UserUID, StringComparer.Ordinal))
         {
-            return null;
+            // Strangers may like only what they could already see publicly - the
+            // same opt-in + Everyone-tier gate that ships gallery to UserGetPublicProfile.
+            var profile = await LoadPublicTargetAsync(image.UserUID).ConfigureAwait(false);
+            if (profile == null || ProfileAudience.GetTier(profile.ProfileVisibility,
+                    profile.ProfileAudience, ProfileVisibility.HideGallery) != ProfileAudienceTier.Everyone)
+            {
+                return null;
+            }
         }
 
         var like = await DbContext.UserProfileGalleryImageLikes
