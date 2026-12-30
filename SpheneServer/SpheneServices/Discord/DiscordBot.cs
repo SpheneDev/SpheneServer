@@ -492,6 +492,8 @@ internal class DiscordBot : IHostedService
         }
 
         var guild = (await _discordClient.Rest.GetGuildsAsync().ConfigureAwait(false)).First();
+        var supporterDiscordIds = await GetSupporterDiscordIds(guild, supporterRoleId.Value, token).ConfigureAwait(false);
+
         using var dbContext = await _dbContextFactory.CreateDbContextAsync(token).ConfigureAwait(false);
 
         var allLodestoneAuths = await dbContext.LodeStoneAuth
@@ -507,8 +509,7 @@ internal class DiscordBot : IHostedService
             token.ThrowIfCancellationRequested();
             if (lodestoneAuth.User == null) continue;
 
-            var discordUser = await guild.GetUserAsync(lodestoneAuth.DiscordId).ConfigureAwait(false);
-            var hasRole = discordUser?.RoleIds.Contains(supporterRoleId.Value) ?? false;
+            var hasRole = supporterDiscordIds.Contains(lodestoneAuth.DiscordId);
             var update = ApplySupporterRoleUpdate(lodestoneAuth.User, hasRole);
             if (update == SupporterRoleUpdate.None) continue;
 
@@ -538,6 +539,21 @@ internal class DiscordBot : IHostedService
         {
             _logger.LogDebug("Supporter role sync complete. No changes needed.");
         }
+    }
+
+    private static async Task<HashSet<ulong>> GetSupporterDiscordIds(RestGuild guild, ulong supporterRoleId, CancellationToken token)
+    {
+        var supporterDiscordIds = new HashSet<ulong>();
+        await foreach (var userList in guild.GetUsersAsync(new RequestOptions { CancelToken = token }).ConfigureAwait(false))
+        {
+            foreach (var guildUser in userList)
+            {
+                if (guildUser.RoleIds.Contains(supporterRoleId))
+                    supporterDiscordIds.Add(guildUser.Id);
+            }
+            token.ThrowIfCancellationRequested();
+        }
+        return supporterDiscordIds;
     }
 
     private async Task RemoveUsersNotInVanityRole(CancellationToken token)

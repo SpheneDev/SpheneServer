@@ -26,9 +26,9 @@ public class ClientMessageController : Controller
 
     [Route("sendMessage")]
     [HttpPost]
-    public async Task<IActionResult> SendMessage(ClientMessage msg)
+    public async Task<IActionResult> SendMessage([FromBody] ClientMessage msg)
     {
-        bool hasUid = !string.IsNullOrEmpty(msg.UID);
+        bool hasUid = !string.IsNullOrEmpty(msg?.UID);
 
         if (!hasUid)
         {
@@ -46,9 +46,9 @@ public class ClientMessageController : Controller
 
     [Route("supporterStatus")]
     [HttpPost]
-    public async Task<IActionResult> UpdateSupporterStatus(ClientSupporterStatusUpdate msg)
+    public async Task<IActionResult> UpdateSupporterStatus([FromBody] ClientSupporterStatusUpdate msg)
     {
-        if (string.IsNullOrWhiteSpace(msg.UID)) return BadRequest();
+        if (string.IsNullOrWhiteSpace(msg?.UID)) return BadRequest();
 
         _logger.LogInformation("Pushing supporter status to user {uid}", msg.UID);
         var pushed = await _supporterStatusPushService.PushAsync(msg.UID, HttpContext.RequestAborted).ConfigureAwait(false);
