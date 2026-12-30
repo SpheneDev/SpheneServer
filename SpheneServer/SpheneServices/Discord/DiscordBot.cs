@@ -12,8 +12,6 @@ using Newtonsoft.Json.Linq;
 using StackExchange.Redis;
 using System.Net;
 using System.Net.Http;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 namespace SpheneServices.Discord;
@@ -28,7 +26,6 @@ internal class DiscordBot : IHostedService
     private readonly IDbContextFactory<SpheneDbContext> _dbContextFactory;
     private readonly IServiceProvider _services;
     private InteractionService _interactionModule;
-    private readonly CancellationTokenSource? _processReportQueueCts;
     private CancellationTokenSource? _clientConnectedCts;
     private readonly HttpClient _httpClient = new();
     private static readonly TimeSpan ChangelogPollInterval = TimeSpan.FromSeconds(30);
@@ -38,8 +35,6 @@ internal class DiscordBot : IHostedService
     private static readonly RedisKey LastPostedTestBuildHashKey = new RedisKey("discord:changelog:lastPostedHash:testbuild");
     private static readonly RedisKey LastPostedReleaseMessageIdKey = new RedisKey("discord:changelog:lastPostedMessageId:release");
     private static readonly RedisKey LastPostedTestBuildMessageIdKey = new RedisKey("discord:changelog:lastPostedMessageId:testbuild");
-    private static readonly RedisKey LegacyFormatBackfillKey = new RedisKey("discord:changelog:legacyFormatBackfill");
-    private const string LegacyBackfillVersion = "v3";
 
     public DiscordBot(DiscordBotServices botServices, IServiceProvider services, IConfigurationService<ServicesConfiguration> configuration,
         IDbContextFactory<SpheneDbContext> dbContextFactory,
@@ -116,7 +111,6 @@ internal class DiscordBot : IHostedService
         if (!string.IsNullOrEmpty(_configurationService.GetValueOrDefault(nameof(ServicesConfiguration.DiscordBotToken), string.Empty)))
         {
             await _botServices.Stop().ConfigureAwait(false);
-            _processReportQueueCts?.Cancel();
             _clientConnectedCts?.Cancel();
 
             await _discordClient.LogoutAsync().ConfigureAwait(false);
@@ -562,30 +556,10 @@ internal class DiscordBot : IHostedService
         var release = pluginMaster.Value.Release;
         var testBuild = pluginMaster.Value.TestBuild;
 
-        using var changelogDoc = await TryFetchChangelogJsonAsync(token).ConfigureAwait(false);
-        if (changelogDoc == null)
-        {
-            return;
-        }
-
-        try
-        {
-            await BackfillLegacyChangelogPostsAsync(changelogDoc, releaseChannelId, testBuildChannelId, token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Legacy changelog backfill failed; continuing with regular changelog posting");
-        }
-
         if (releaseChannelId != null && release.Version != null && release.DownloadUrl != null)
         {
             await TryPostSingleChangelogAsync(
                 channelId: releaseChannelId.Value,
-                changelogDoc: changelogDoc,
                 expectedVersion: release.Version,
                 expectedIsPrerelease: false,
                 expectedDownloadUrl: release.DownloadUrl,
@@ -599,7 +573,6 @@ internal class DiscordBot : IHostedService
         {
             await TryPostSingleChangelogAsync(
                 channelId: testBuildChannelId.Value,
-                changelogDoc: changelogDoc,
                 expectedVersion: testBuild.Version,
                 expectedIsPrerelease: true,
                 expectedDownloadUrl: testBuild.DownloadUrl,
@@ -612,7 +585,6 @@ internal class DiscordBot : IHostedService
 
     private async Task TryPostSingleChangelogAsync(
         ulong channelId,
-        JsonDocument changelogDoc,
         string expectedVersion,
         bool expectedIsPrerelease,
         string expectedDownloadUrl,
@@ -621,12 +593,13 @@ internal class DiscordBot : IHostedService
         RedisKey lastPostedMessageIdRedisKey,
         CancellationToken token)
     {
-        if (!TryFindChangelogEntry(changelogDoc, expectedVersion, expectedIsPrerelease, out var entry))
+        var canonicalVersion = NormalizeChangelogVersion(expectedVersion);
+        var displayVersion = DiscordChangelogPostBuilder.NormalizeVersionForDisplay(expectedVersion);
+        if (string.IsNullOrWhiteSpace(displayVersion))
         {
             return;
         }
 
-        var canonicalVersion = NormalizeChangelogVersion(expectedVersion);
         var buildAvailable = await IsUrlAvailableAsync(expectedDownloadUrl, token).ConfigureAwait(false);
         if (!buildAvailable)
         {
@@ -639,11 +612,43 @@ internal class DiscordBot : IHostedService
             return;
         }
 
-        var db = _connectionMultiplexer.GetDatabase();
-        var expectedEmbedTitle = $"{(expectedIsPrerelease ? "Sphene Testbuild" : "Sphene Release")} {canonicalVersion}";
-        var expectedFooterPrefix = BuildChangelogFooterPrefix(canonicalVersion, expectedIsPrerelease);
-        var (embed, fingerprint) = BuildChangelogEmbedWithFingerprint(entry, canonicalVersion, expectedIsPrerelease);
+        var expectedEmbedTitle = $"{(expectedIsPrerelease ? "Sphene Testbuild" : "Sphene Release")} {displayVersion}";
+        var expectedFooterPrefix = BuildChangelogFooterPrefix(displayVersion, expectedIsPrerelease);
+        var websiteBaseUrl = _configurationService.GetValueOrDefault(
+            nameof(ServicesConfiguration.DiscordChangelogWebsiteUrl),
+            ServicesConfiguration.DefaultDiscordChangelogWebsiteUrl);
+        var (embed, fingerprint) = DiscordChangelogPostBuilder.Build(displayVersion, expectedIsPrerelease, websiteBaseUrl);
 
+        await UpsertChangelogMessageAsync(
+            channel,
+            embed,
+            fingerprint,
+            canonicalVersion,
+            displayVersion,
+            expectedIsPrerelease,
+            expectedEmbedTitle,
+            expectedFooterPrefix,
+            lastPostedRedisKey,
+            lastPostedHashRedisKey,
+            lastPostedMessageIdRedisKey,
+            token).ConfigureAwait(false);
+    }
+
+    private async Task UpsertChangelogMessageAsync(
+        IMessageChannel channel,
+        Embed embed,
+        string fingerprint,
+        string canonicalVersion,
+        string displayVersion,
+        bool expectedIsPrerelease,
+        string expectedEmbedTitle,
+        string expectedFooterPrefix,
+        RedisKey lastPostedRedisKey,
+        RedisKey lastPostedHashRedisKey,
+        RedisKey lastPostedMessageIdRedisKey,
+        CancellationToken token)
+    {
+        var db = _connectionMultiplexer.GetDatabase();
         var lastPosted = await db.StringGetAsync(lastPostedRedisKey).ConfigureAwait(false);
         var lastPostedMessageIdRaw = await db.StringGetAsync(lastPostedMessageIdRedisKey).ConfigureAwait(false);
 
@@ -687,94 +692,16 @@ internal class DiscordBot : IHostedService
                 await existingMessage.ModifyAsync(p => p.Embed = embed).ConfigureAwait(false);
             }
 
-            await db.StringSetAsync(lastPostedRedisKey, canonicalVersion).ConfigureAwait(false);
+            await db.StringSetAsync(lastPostedRedisKey, displayVersion).ConfigureAwait(false);
             await db.StringSetAsync(lastPostedHashRedisKey, fingerprint).ConfigureAwait(false);
             await db.StringSetAsync(lastPostedMessageIdRedisKey, existingMessage.Id.ToString()).ConfigureAwait(false);
             return;
         }
 
         var posted = await channel.SendMessageAsync(embed: embed).ConfigureAwait(false);
-        await db.StringSetAsync(lastPostedRedisKey, canonicalVersion).ConfigureAwait(false);
+        await db.StringSetAsync(lastPostedRedisKey, displayVersion).ConfigureAwait(false);
         await db.StringSetAsync(lastPostedHashRedisKey, fingerprint).ConfigureAwait(false);
         await db.StringSetAsync(lastPostedMessageIdRedisKey, posted.Id.ToString()).ConfigureAwait(false);
-    }
-
-    private async Task BackfillLegacyChangelogPostsAsync(JsonDocument changelogDoc, ulong? releaseChannelId, ulong? testBuildChannelId, CancellationToken token)
-    {
-        var db = _connectionMultiplexer.GetDatabase();
-        var backfillState = await db.StringGetAsync(LegacyFormatBackfillKey).ConfigureAwait(false);
-        if (!backfillState.IsNullOrEmpty && string.Equals(backfillState.ToString(), LegacyBackfillVersion, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        int updatedCount = 0;
-        if (releaseChannelId != null)
-        {
-            updatedCount += await BackfillLegacyChangelogPostsForChannelAsync(releaseChannelId.Value, changelogDoc, false, token).ConfigureAwait(false);
-        }
-
-        if (testBuildChannelId != null)
-        {
-            updatedCount += await BackfillLegacyChangelogPostsForChannelAsync(testBuildChannelId.Value, changelogDoc, true, token).ConfigureAwait(false);
-        }
-
-        await db.StringSetAsync(LegacyFormatBackfillKey, LegacyBackfillVersion).ConfigureAwait(false);
-        _logger.LogDebug("Changelog backfill finished. Updated messages: {count}", updatedCount);
-    }
-
-    private async Task<int> BackfillLegacyChangelogPostsForChannelAsync(ulong channelId, JsonDocument changelogDoc, bool isPrerelease, CancellationToken token)
-    {
-        var channel = await _discordClient.GetChannelAsync(channelId).ConfigureAwait(false) as IMessageChannel;
-        if (channel == null)
-        {
-            return 0;
-        }
-
-        int updatedCount = 0;
-        var botUserId = _discordClient.CurrentUser?.Id;
-        var messages = await channel.GetMessagesAsync(1000).FlattenAsync().ConfigureAwait(false);
-        foreach (var message in messages)
-        {
-            token.ThrowIfCancellationRequested();
-            if (botUserId != null && message.Author.Id != botUserId.Value)
-            {
-                continue;
-            }
-
-            if (message is not IUserMessage userMessage)
-            {
-                continue;
-            }
-
-            if (!TryExtractChangelogIdentity(message.Embeds, isPrerelease, out var version, out var existingFingerprint))
-            {
-                continue;
-            }
-
-            if (!TryFindChangelogEntry(changelogDoc, version, isPrerelease, out var entry))
-            {
-                continue;
-            }
-
-            var (newEmbed, newFingerprint) = BuildChangelogEmbedWithFingerprint(entry, version, isPrerelease);
-            if (string.Equals(existingFingerprint, newFingerprint, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            try
-            {
-                await userMessage.ModifyAsync(p => p.Embed = newEmbed).ConfigureAwait(false);
-                updatedCount++;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Failed to backfill changelog message {messageId}", userMessage.Id);
-            }
-        }
-
-        return updatedCount;
     }
 
     private async Task<(IUserMessage Message, string? Fingerprint)?> TryFindChangelogMessageAsync(IMessageChannel channel, string expectedVersion, bool expectedIsPrerelease, CancellationToken token)
@@ -848,38 +775,6 @@ internal class DiscordBot : IHostedService
         return false;
     }
 
-    private static bool TryExtractChangelogIdentity(IEnumerable<IEmbed> embeds, bool expectedIsPrerelease, out string version, out string? fingerprint)
-    {
-        foreach (var embed in embeds)
-        {
-            if (TryExtractIdentityFromFooter(embed.Footer?.Text, out var footerVersion, out var footerIsPrerelease))
-            {
-                if (footerIsPrerelease == expectedIsPrerelease)
-                {
-                    version = footerVersion;
-                    fingerprint = TryExtractChangelogFingerprint(embed.Footer?.Text);
-                    return true;
-                }
-
-                continue;
-            }
-
-            if (TryExtractIdentityFromTitle(embed.Title, out var titleVersion, out var titleIsPrerelease))
-            {
-                if (titleIsPrerelease == expectedIsPrerelease)
-                {
-                    version = titleVersion;
-                    fingerprint = TryExtractChangelogFingerprint(embed.Footer?.Text);
-                    return true;
-                }
-            }
-        }
-
-        version = string.Empty;
-        fingerprint = null;
-        return false;
-    }
-
     private static bool TryExtractIdentityFromFooter(string? footerText, out string version, out bool isPrerelease)
     {
         version = string.Empty;
@@ -944,57 +839,6 @@ internal class DiscordBot : IHostedService
         return false;
     }
 
-    private (Embed Embed, string Fingerprint) BuildChangelogEmbedWithFingerprint(JsonElement entry, string version, bool isPrerelease)
-    {
-        var header = isPrerelease ? "Sphene Testbuild" : "Sphene Release";
-        var eb = new EmbedBuilder()
-            .WithColor(isPrerelease ? Color.Orange : Color.Green)
-            .WithTimestamp(DateTimeOffset.UtcNow);
-
-        var title = entry.TryGetProperty("title", out var tProp) && tProp.ValueKind == JsonValueKind.String ? tProp.GetString() : null;
-        var description = entry.TryGetProperty("description", out var dProp) && dProp.ValueKind == JsonValueKind.String ? dProp.GetString() : null;
-
-        var descBuilder = new System.Text.StringBuilder();
-        descBuilder.AppendLine($"# {header} {version}");
-
-        var cleanedTitle = NormalizeChangelogEntryTitleLine(title);
-        var cleanedTitleTrimmed = SanitizeChangelogTextLine(cleanedTitle);
-        if (!string.IsNullOrWhiteSpace(cleanedTitleTrimmed) && IsRedundantChangelogTitleLine(cleanedTitleTrimmed, header, version))
-        {
-            cleanedTitleTrimmed = null;
-        }
-        if (!string.IsNullOrWhiteSpace(cleanedTitleTrimmed))
-        {
-            descBuilder.AppendLine();
-            descBuilder.AppendLine(cleanedTitleTrimmed);
-        }
-        var cleanedDescription = SanitizeChangelogTextLine(description);
-        if (!string.IsNullOrWhiteSpace(cleanedDescription))
-        {
-            if (descBuilder.Length > 0) descBuilder.AppendLine();
-            descBuilder.AppendLine(cleanedDescription);
-        }
-
-        var changesText = FormatChangelogChanges(entry, maxChars: 2500);
-        if (!string.IsNullOrWhiteSpace(changesText))
-        {
-            if (descBuilder.Length > 0) descBuilder.AppendLine();
-            descBuilder.AppendLine(changesText);
-        }
-
-        var finalDesc = descBuilder.ToString().Trim();
-        if (finalDesc.Length > 4096)
-        {
-            finalDesc = finalDesc[..4093] + "...";
-        }
-
-        eb.WithDescription(finalDesc);
-        var fingerprint = ComputeChangelogFingerprint(header, version, finalDesc);
-        var footerPrefix = BuildChangelogFooterPrefix(version, isPrerelease);
-        eb.WithFooter($"{footerPrefix} rev {fingerprint}");
-        return (eb.Build(), fingerprint);
-    }
-
     private static string BuildChangelogFooterPrefix(string version, bool isPrerelease)
     {
         return $"changelog {(isPrerelease ? "testbuild" : "release")} {version}";
@@ -1008,23 +852,6 @@ internal class DiscordBot : IHostedService
         }
 
         return footerText.TrimStart().StartsWith(expectedFooterPrefix, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsRedundantChangelogTitleLine(string titleLine, string header, string version)
-    {
-        var expected = $"{header} {version}";
-        if (titleLine.Equals(expected, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (titleLine.StartsWith(expected, StringComparison.OrdinalIgnoreCase))
-        {
-            var remainder = titleLine[expected.Length..].Trim();
-            return string.IsNullOrEmpty(remainder) || remainder is ":" or "-" or "-" or "-";
-        }
-
-        return false;
     }
 
     private static string? TryExtractChangelogFingerprint(string? footerText)
@@ -1048,379 +875,6 @@ internal class DiscordBot : IHostedService
         }
 
         return null;
-    }
-
-    private static string ComputeChangelogFingerprint(string header, string version, string finalDescription)
-    {
-        var input = $"{header}|{version}|{finalDescription}";
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(input));
-        return Convert.ToHexString(hash)[..8].ToLowerInvariant();
-    }
-
-    private static string? NormalizeChangelogEntryTitleLine(string? title)
-    {
-        if (string.IsNullOrWhiteSpace(title))
-        {
-            return null;
-        }
-
-        var text = title.Trim();
-        if (text[0] != '[')
-        {
-            return text;
-        }
-
-        var end = text.IndexOf(']');
-        if (end <= 0 || end > 16)
-        {
-            return text;
-        }
-
-        var tag = text[1..end].Trim();
-        if (!LooksLikeShortDateTag(tag))
-        {
-            return text;
-        }
-
-        var remainder = text[(end + 1)..].Trim();
-        return string.IsNullOrWhiteSpace(remainder) ? null : remainder;
-    }
-
-    private static string? SanitizeChangelogTextLine(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        var lines = value.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        var cleanedLines = new List<string>(lines.Length);
-        foreach (var originalLine in lines)
-        {
-            var text = originalLine.Trim();
-            while (text.StartsWith('>'))
-            {
-                text = text[1..].TrimStart();
-            }
-
-            while (text.StartsWith('#'))
-            {
-                text = text[1..].TrimStart();
-            }
-
-            cleanedLines.Add(text);
-        }
-
-        var normalized = string.Join(Environment.NewLine, cleanedLines).Trim();
-
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
-    }
-
-    private static bool LooksLikeShortDateTag(string tag)
-    {
-        if (tag.Length != 8)
-        {
-            return false;
-        }
-
-        return char.IsDigit(tag[0]) &&
-               char.IsDigit(tag[1]) &&
-               tag[2] == '-' &&
-               char.IsDigit(tag[3]) &&
-               char.IsDigit(tag[4]) &&
-               tag[5] == '-' &&
-               char.IsDigit(tag[6]) &&
-               char.IsDigit(tag[7]);
-    }
-
-    private string FormatChangelogChanges(JsonElement entry, int maxChars)
-    {
-        if (!entry.TryGetProperty("changes", out var changesProp) || changesProp.ValueKind != JsonValueKind.Array)
-        {
-            return string.Empty;
-        }
-
-        var builder = new System.Text.StringBuilder();
-        foreach (var change in changesProp.EnumerateArray())
-        {
-            if (builder.Length >= maxChars)
-            {
-                break;
-            }
-
-            if (change.ValueKind == JsonValueKind.String)
-            {
-                var line = SanitizeChangelogTextLine(change.GetString());
-                if (!string.IsNullOrWhiteSpace(line))
-                {
-                    AppendLineBounded(builder, $"• {line.Trim()}", maxChars);
-                }
-            }
-            else if (change.ValueKind == JsonValueKind.Object)
-            {
-                string text = string.Empty;
-                if (change.TryGetProperty("description", out var cdProp) && cdProp.ValueKind == JsonValueKind.String)
-                {
-                    text = SanitizeChangelogTextLine(cdProp.GetString()) ?? string.Empty;
-                }
-
-                var hasSub = change.TryGetProperty("sub", out var subProp) && subProp.ValueKind == JsonValueKind.Array;
-                var groupedSubItems = hasSub ? GroupChangelogSubItems(subProp) : new List<ChangelogSubSection>();
-                if (hasSub && groupedSubItems.Count == 0)
-                {
-                    continue;
-                }
-
-                var headerText = text.Trim();
-                if (!string.IsNullOrWhiteSpace(headerText) && hasSub)
-                {
-                    if (builder.Length > 0)
-                    {
-                        AppendNewLineBounded(builder, maxChars);
-                    }
-                    AppendLineBounded(builder, $"## {headerText}", maxChars);
-                }
-                else if (!string.IsNullOrWhiteSpace(headerText))
-                {
-                    AppendLineBounded(builder, $"• {headerText}", maxChars);
-                }
-
-                if (hasSub)
-                {
-                    var printedAnySection = false;
-                    foreach (var section in groupedSubItems)
-                    {
-                        if (builder.Length >= maxChars)
-                        {
-                            break;
-                        }
-
-                        if (!string.IsNullOrWhiteSpace(section.Heading))
-                        {
-                            if (printedAnySection)
-                            {
-                                AppendNewLineBounded(builder, maxChars);
-                            }
-
-                            AppendLineBounded(builder, $"- **{section.Heading}**", maxChars);
-                        }
-
-                        foreach (var item in section.Items)
-                        {
-                            if (builder.Length >= maxChars)
-                            {
-                                break;
-                            }
-
-                            if (!string.IsNullOrWhiteSpace(item))
-                            {
-                                AppendLineBounded(builder, $"  - {item}", maxChars);
-                            }
-                        }
-
-                        printedAnySection = true;
-                    }
-                }
-            }
-        }
-
-        return builder.ToString().Trim();
-    }
-
-    private static void AppendLineBounded(System.Text.StringBuilder builder, string line, int maxChars)
-    {
-        if (builder.Length >= maxChars || string.IsNullOrWhiteSpace(line))
-        {
-            return;
-        }
-
-        var remaining = maxChars - builder.Length;
-        if (remaining <= 0)
-        {
-            return;
-        }
-
-        if (line.Length + Environment.NewLine.Length > remaining)
-        {
-            var slice = Math.Max(0, remaining - Environment.NewLine.Length - 3);
-            if (slice <= 0)
-            {
-                return;
-            }
-
-            builder.Append(line[..slice]);
-            builder.Append("...");
-            builder.AppendLine();
-            return;
-        }
-
-        builder.AppendLine(line);
-    }
-
-    private static List<ChangelogSubSection> GroupChangelogSubItems(JsonElement subProp)
-    {
-        var sections = new List<ChangelogSubSection>();
-        ChangelogSubSection? activeSection = null;
-
-        foreach (var sub in subProp.EnumerateArray())
-        {
-            if (TryParseSubcategoryItems(sub, out var parsedSection))
-            {
-                sections.Add(parsedSection);
-                activeSection = parsedSection;
-                continue;
-            }
-
-            var rawText = SanitizeChangelogTextLine(ExtractSubText(sub));
-            if (string.IsNullOrWhiteSpace(rawText))
-            {
-                continue;
-            }
-
-            var normalized = TrimBulletPrefix(rawText.Trim());
-            if (string.IsNullOrWhiteSpace(normalized))
-            {
-                continue;
-            }
-
-            if (TryExtractPrefixSection(normalized, out var heading, out var content))
-            {
-                activeSection = new ChangelogSubSection(heading);
-                sections.Add(activeSection);
-
-                if (!string.IsNullOrWhiteSpace(content))
-                {
-                    activeSection.Items.Add(content);
-                }
-
-                continue;
-            }
-
-            if (activeSection == null)
-            {
-                activeSection = new ChangelogSubSection(string.Empty);
-                sections.Add(activeSection);
-            }
-
-            activeSection.Items.Add(normalized);
-        }
-
-        return sections;
-    }
-
-    private static bool TryParseSubcategoryItems(JsonElement sub, out ChangelogSubSection section)
-    {
-        section = new ChangelogSubSection(string.Empty);
-
-        if (sub.ValueKind != JsonValueKind.Object ||
-            !sub.TryGetProperty("subcategory", out var subcategoryProp) ||
-            subcategoryProp.ValueKind != JsonValueKind.String ||
-            !sub.TryGetProperty("items", out var itemsProp) ||
-            itemsProp.ValueKind != JsonValueKind.Array)
-        {
-            return false;
-        }
-
-        var heading = SanitizeChangelogTextLine(subcategoryProp.GetString())?.Trim() ?? string.Empty;
-        section = new ChangelogSubSection(heading);
-
-        foreach (var item in itemsProp.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.String)
-            {
-                continue;
-            }
-
-            var normalized = SanitizeChangelogTextLine(item.GetString());
-            if (string.IsNullOrWhiteSpace(normalized))
-            {
-                continue;
-            }
-
-            section.Items.Add(TrimBulletPrefix(normalized.Trim()));
-        }
-
-        return section.Items.Count > 0 || !string.IsNullOrWhiteSpace(section.Heading);
-    }
-
-    private static string ExtractSubText(JsonElement sub)
-    {
-        if (sub.ValueKind == JsonValueKind.String)
-        {
-            return sub.GetString() ?? string.Empty;
-        }
-
-        if (sub.ValueKind == JsonValueKind.Object &&
-            sub.TryGetProperty("description", out var sdProp) &&
-            sdProp.ValueKind == JsonValueKind.String)
-        {
-            return sdProp.GetString() ?? string.Empty;
-        }
-
-        return string.Empty;
-    }
-
-    private static string TrimBulletPrefix(string value)
-    {
-        if (value.StartsWith("- ", StringComparison.Ordinal))
-        {
-            return value[2..];
-        }
-
-        if (value.StartsWith("* ", StringComparison.Ordinal))
-        {
-            return value[2..];
-        }
-
-        if (value.StartsWith("• ", StringComparison.Ordinal))
-        {
-            return value[2..];
-        }
-
-        return value;
-    }
-
-    private static bool TryExtractPrefixSection(string value, out string heading, out string content)
-    {
-        heading = string.Empty;
-        content = string.Empty;
-
-        var separatorIndex = value.IndexOf(':', StringComparison.Ordinal);
-        if (separatorIndex <= 0)
-        {
-            return false;
-        }
-
-        var parsedHeading = value[..separatorIndex].Trim();
-        if (string.IsNullOrWhiteSpace(parsedHeading))
-        {
-            return false;
-        }
-
-        heading = parsedHeading;
-        content = value[(separatorIndex + 1)..].Trim();
-        return true;
-    }
-
-    private static void AppendNewLineBounded(System.Text.StringBuilder builder, int maxChars)
-    {
-        if (builder.Length + Environment.NewLine.Length > maxChars)
-        {
-            return;
-        }
-
-        builder.AppendLine();
-    }
-
-    private sealed class ChangelogSubSection
-    {
-        public ChangelogSubSection(string heading)
-        {
-            Heading = heading;
-        }
-
-        public string Heading { get; }
-        public List<string> Items { get; } = new();
     }
 
     private async Task<(ChangelogBuild Release, ChangelogBuild TestBuild)?> TryFetchPluginMasterAsync(CancellationToken token)
@@ -1464,71 +918,6 @@ internal class DiscordBot : IHostedService
             _logger.LogDebug(ex, "Failed to fetch plugin master");
             return null;
         }
-    }
-
-    private async Task<JsonDocument?> TryFetchChangelogJsonAsync(CancellationToken token)
-    {
-        try
-        {
-            var changelogUrl = _configurationService.GetValueOrDefault(
-                nameof(ServicesConfiguration.DiscordChangelogUrl),
-                ServicesConfiguration.DefaultDiscordChangelogUrl);
-
-            if (string.IsNullOrWhiteSpace(changelogUrl))
-            {
-                changelogUrl = ServicesConfiguration.DefaultDiscordChangelogUrl;
-            }
-
-            using var resp = await _httpClient.GetAsync(changelogUrl, token).ConfigureAwait(false);
-            resp.EnsureSuccessStatusCode();
-            var stream = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-            return await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Failed to fetch changelog JSON");
-            return null;
-        }
-    }
-
-    private static bool TryFindChangelogEntry(JsonDocument changelogJson, string expectedVersion, bool expectedIsPrerelease, out JsonElement entry)
-    {
-        entry = default;
-        var canonicalExpectedVersion = NormalizeChangelogVersion(expectedVersion);
-
-        var root = changelogJson.RootElement;
-        if (!root.TryGetProperty("changelogs", out var changelogs) || changelogs.ValueKind != JsonValueKind.Array)
-        {
-            return false;
-        }
-
-        foreach (var item in changelogs.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            var version = item.TryGetProperty("version", out var vProp) && vProp.ValueKind == JsonValueKind.String
-                ? vProp.GetString() ?? string.Empty
-                : string.Empty;
-
-            if (!string.Equals(NormalizeChangelogVersion(version), canonicalExpectedVersion, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var isPrerelease = item.TryGetProperty("isPrerelease", out var prProp) && prProp.ValueKind == JsonValueKind.True;
-            if (isPrerelease != expectedIsPrerelease)
-            {
-                continue;
-            }
-
-            entry = item;
-            return true;
-        }
-
-        return false;
     }
 
     private static string NormalizeChangelogVersion(string? raw)

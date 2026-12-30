@@ -4,7 +4,7 @@ namespace SpheneShared.Utils.Configuration;
 
 public class ServicesConfiguration : SpheneConfigurationBase
 {
-    public const string DefaultDiscordChangelogUrl = "https://raw.githubusercontent.com/SpheneDev/repo/refs/heads/main/changelogs/sphene.json";
+    public const string DefaultDiscordChangelogWebsiteUrl = "https://sphene.online/changelog";
     public const string DefaultDiscordPluginMasterUrl = "https://raw.githubusercontent.com/SpheneDev/repo/refs/heads/main/plogonmaster.json";
 
     public string DiscordBotToken { get; set; } = string.Empty;
@@ -18,7 +18,7 @@ public class ServicesConfiguration : SpheneConfigurationBase
     public ulong? DiscordRoleSupporter { get; set; } = null!;
     public bool KickNonRegisteredUsers { get; set; } = false;
     public string KofiWebhookToken { get; set; } = string.Empty;
-    public string DiscordChangelogUrl { get; set; } = DefaultDiscordChangelogUrl;
+    public string DiscordChangelogWebsiteUrl { get; set; } = DefaultDiscordChangelogWebsiteUrl;
     public string DiscordPluginMasterUrl { get; set; } = DefaultDiscordPluginMasterUrl;
     public new Uri MainServerAddress { get; set; } = null;
     public Dictionary<ulong, string> VanityRoles { get; set; } = new Dictionary<ulong, string>();
@@ -38,7 +38,7 @@ public class ServicesConfiguration : SpheneConfigurationBase
         sb.AppendLine($"{nameof(DiscordRoleSupporter)} => {DiscordRoleSupporter}");
         sb.AppendLine($"{nameof(KofiWebhookToken)} => {(string.IsNullOrWhiteSpace(KofiWebhookToken) ? "<empty>" : "<redacted>")}");
         sb.AppendLine($"{nameof(KickNonRegisteredUsers)} => {KickNonRegisteredUsers}");
-        sb.AppendLine($"{nameof(DiscordChangelogUrl)} => {DiscordChangelogUrl}");
+        sb.AppendLine($"{nameof(DiscordChangelogWebsiteUrl)} => {DiscordChangelogWebsiteUrl}");
         sb.AppendLine($"{nameof(DiscordPluginMasterUrl)} => {DiscordPluginMasterUrl}");
         foreach (var role in VanityRoles)
         {

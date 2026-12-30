@@ -167,7 +167,7 @@ services:
       Sphene__DiscordChannelForReleaseChangelogs: "${DISCORD_CHANNEL_FOR_RELEASE_CHANGELOGS:-}"
       Sphene__DiscordChannelForTestBuildChangelogs: "${DISCORD_CHANNEL_FOR_TESTBUILD_CHANGELOGS:-}"
       Sphene__KickNonRegisteredUsers: "${KICK_NON_REGISTERED_USERS:-false}"
-      Sphene__DiscordChangelogUrl: "${DISCORD_CHANGELOG_URL:-https://raw.githubusercontent.com/SpheneDev/repo/refs/heads/main/changelogs/sphene.json}"
+      Sphene__DiscordChangelogWebsiteUrl: "${DISCORD_CHANGELOG_WEBSITE_URL:-https://sphene.online/changelog}"
       Sphene__DiscordPluginMasterUrl: "${DISCORD_PLUGIN_MASTER_URL:-https://raw.githubusercontent.com/SpheneDev/repo/refs/heads/main/plogonmaster.json}"
       # Ko-fi donation webhook (donations only - supporter perks come from
       # Patreon's Discord integration, no other Ko-fi config needed)

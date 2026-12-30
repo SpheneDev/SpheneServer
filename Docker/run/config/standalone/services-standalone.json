@@ -30,11 +30,12 @@
     "Sphene": {
         "ShardName": "Services",
         "DiscordRoleRegistered": "1410272516395630622",
-        "DiscordRoleSupporter": null,
+        "DiscordRoleSupporter": "1584233837192544257",
         "DiscordRoleAprilFools2024": null,
         "VanityRoles": {
-            "984484868241096724": "Main Developer",
-            "1012008556259725398": "Patreon Subscriber"
+            "1409990331474251908": "Soulstream Engineer",
+            "1410272516395630622": "Uploaded Soul",
+			"1584233837192544257": "Queens Companion"
         }
     },
     "AllowedHosts": "*",
