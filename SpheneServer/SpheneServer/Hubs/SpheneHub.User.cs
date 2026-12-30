@@ -488,6 +488,14 @@ public partial class SpheneHub
         var isSelf = string.Equals(requestedUid, UserUID, StringComparison.Ordinal);
         var vis = (ProfileVisibility)data.ProfileVisibility;
         var show = (ProfileVisibility flag) => isSelf || !vis.HasFlag(flag);
+        var followerCount = isSelf
+            ? await DbContext.UserFollows.AsNoTracking()
+                .CountAsync(f => f.TargetUID == requestedUid).ConfigureAwait(false)
+            : (int?)null;
+        var followingCount = isSelf
+            ? await DbContext.UserFollows.AsNoTracking()
+                .CountAsync(f => f.FollowerUID == requestedUid).ConfigureAwait(false)
+            : (int?)null;
         return new UserProfileDto(data.User.ToUserData(), false, data.IsNSFW,
             show(ProfileVisibility.HideProfilePicture) ? data.Base64ProfileImage : null,
             show(ProfileVisibility.HideDescription) ? data.UserDescription : null,
@@ -501,7 +509,8 @@ public partial class SpheneHub
             show(ProfileVisibility.HideLinks)
                 ? DeserializeJson<List<UserProfileLinkDto>>(data.LinksJson) : null,
             PublicProfile: isSelf ? data.PublicProfileOptIn : null,
-            Audience: isSelf ? data.ProfileAudience : null);
+            Audience: isSelf ? data.ProfileAudience : null,
+            FollowerCount: followerCount, FollowingCount: followingCount);
     }
 
     /// <summary>
