@@ -103,8 +103,19 @@ public partial class SpheneHub
                 || (b.UserUID == otherUid && b.BlockedUserUID == UserUID))
             .ConfigureAwait(false);
 
+    /// <summary>The profile-row half of the public-visibility authority
+    /// (<see cref="LoadPublicTargetAsync"/>): opted-in public profile, not
+    /// disabled/flagged. Callers pair it with their own block check.</summary>
+    private Task<bool> IsPubliclySharedAsync(string uid)
+        => DbContext.UserProfileData.AsNoTracking().AnyAsync(p =>
+            p.UserUID == uid && p.PublicProfileOptIn
+            && !p.ProfileDisabled && !p.FlaggedForReport);
+
     /// <summary>True when the caller may message <paramref name="otherUid"/>:
-    /// exists, not self, paired and not blocked either way.</summary>
+    /// exists, not self, unblocked either way - and either paired, or both
+    /// sides share a public profile. Stranger DMs require the caller to be
+    /// publicly reachable too: a private caller could otherwise write into a
+    /// conversation the recipient can neither inspect nor answer.</summary>
     private async Task<bool> CanMessageAsync(string otherUid, bool warnIfUnpaired)
     {
         if (string.IsNullOrWhiteSpace(otherUid)
@@ -121,13 +132,23 @@ public partial class SpheneHub
         var paired = await DbContext.ClientPairs.AsNoTracking()
             .AnyAsync(p => p.UserUID == UserUID && p.OtherUserUID == otherUid)
             .ConfigureAwait(false);
-        if (!paired && warnIfUnpaired)
+        if (paired)
+        {
+            return true;
+        }
+        var targetPublic = await IsPubliclySharedAsync(otherUid).ConfigureAwait(false);
+        var callerPublic = targetPublic
+            && await IsPubliclySharedAsync(UserUID).ConfigureAwait(false);
+        if (warnIfUnpaired && !(targetPublic && callerPublic))
         {
             await Clients.Caller.Client_ReceiveServerMessage(
-                MessageSeverity.Warning, $"You can only message paired users ({otherUid})")
+                MessageSeverity.Warning,
+                targetPublic
+                    ? "Share your profile publicly in the Community Hub to message people you haven't paired with."
+                    : $"You can only message paired users or users who share a public profile ({otherUid})")
                 .ConfigureAwait(false);
         }
-        return paired;
+        return targetPublic && callerPublic;
     }
 
     [Authorize(Policy = "Identified")]
@@ -310,7 +331,7 @@ public partial class SpheneHub
         }).ToList();
     }
 
-    /// <summary>Unread incoming messages grouped by sender, restricted to conversations the caller can still open (paired, unblocked).</summary>
+    /// <summary>Unread incoming messages grouped by sender, restricted to conversations the caller can still open (paired, publicly shared, unblocked).</summary>
     [Authorize(Policy = "Identified")]
     public async Task<List<ChatUnreadDto>> UserGetChatUnread()
     {
@@ -329,6 +350,11 @@ public partial class SpheneHub
                 .Where(p => p.UserUID == UserUID && uids.Contains(p.OtherUserUID))
                 .Select(p => p.OtherUserUID)
                 .ToListAsync().ConfigureAwait(false), StringComparer.Ordinal);
+        // Stranger conversations stay openable while the sender's profile remains publicly shared.
+        reachable.UnionWith(await DbContext.UserProfileData.AsNoTracking()
+            .Where(p => uids.Contains(p.UserUID) && p.PublicProfileOptIn
+                && !p.ProfileDisabled && !p.FlaggedForReport)
+            .Select(p => p.UserUID).ToListAsync().ConfigureAwait(false));
         var blocked = await DbContext.UserBlocks.AsNoTracking()
             .Where(b => (b.UserUID == UserUID && uids.Contains(b.BlockedUserUID))
                 || (b.BlockedUserUID == UserUID && uids.Contains(b.UserUID)))
@@ -467,16 +493,22 @@ public partial class SpheneHub
             .Distinct(StringComparer.Ordinal).Take(50).ToList();
         if (others.Count > 0)
         {
-            var paired = await DbContext.ClientPairs.AsNoTracking()
+            var reachable = await DbContext.ClientPairs.AsNoTracking()
                 .Where(p => p.UserUID == UserUID && others.Contains(p.OtherUserUID))
                 .Select(p => p.OtherUserUID).ToListAsync().ConfigureAwait(false);
+            // Stranger E2EE: a publicly shared profile is a legitimate key target - sealing
+            // a first message needs the recipient's devices before any pair exists.
+            reachable.AddRange(await DbContext.UserProfileData.AsNoTracking()
+                .Where(p => others.Contains(p.UserUID) && p.PublicProfileOptIn
+                    && !p.ProfileDisabled && !p.FlaggedForReport)
+                .Select(p => p.UserUID).ToListAsync().ConfigureAwait(false));
             var blocked = await DbContext.UserBlocks.AsNoTracking()
                 .Where(b => (b.UserUID == UserUID && others.Contains(b.BlockedUserUID))
                     || (others.Contains(b.UserUID) && b.BlockedUserUID == UserUID))
                 .Select(b => b.UserUID == UserUID ? b.BlockedUserUID : b.UserUID)
                 .ToListAsync().ConfigureAwait(false);
             var blockedSet = new HashSet<string>(blocked, StringComparer.Ordinal);
-            foreach (var uid in paired)
+            foreach (var uid in reachable)
             {
                 if (!blockedSet.Contains(uid)) allowed.Add(uid);
             }

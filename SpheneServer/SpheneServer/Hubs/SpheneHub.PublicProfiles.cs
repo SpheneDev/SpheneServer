@@ -93,15 +93,17 @@ public partial class SpheneHub
         var blocked = await CallerBlockSetAsync().ConfigureAwait(false);
 
         // Display-name first, alias second - the same identity preference the client display pipeline uses. Slim projection only.
+        // Self/block filtering must run on the entity column BEFORE the record projection -
+        // a captured-set Contains on PublicRow.Uid is not translatable on Npgsql.
         var rows = await DbContext.Users.AsNoTracking()
             .Where(u => (u.DisplayName != null && u.DisplayName.ToLower().Contains(lowered))
                 || (u.Alias != null && u.Alias.ToLower().Contains(lowered)))
+            .Where(u => u.UID != UserUID && !blocked.Contains(u.UID))
             .Join(DbContext.UserProfileData.AsNoTracking()
                 .Where(p => p.PublicProfileOptIn && !p.ProfileDisabled && !p.FlaggedForReport),
                 u => u.UID, p => p.UserUID,
                 (u, p) => new PublicRow(u.UID, u.Alias, u.DisplayName, p.IsNSFW,
                     p.ProfileImageMediaHash, p.ProfileVisibility, p.ProfileAudience))
-            .Where(r => r.Uid != UserUID && !blocked.Contains(r.Uid))
             .OrderBy(r => r.DisplayName ?? r.Alias ?? r.Uid)
             .ThenBy(r => r.Uid)
             .Skip(skip).Take(take)
