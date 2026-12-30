@@ -786,9 +786,9 @@ public partial class SpheneHub
     }
 
     /// <summary>
-    /// Blog posts by mutual pairs or shell co-members, plus followed users'
-    /// Public-scope posts - the stranger slice only admits the Everyone audience.
-    /// Arbitrary non-followed public blogs never enter (Phase-5 E1).
+    /// Blog posts by mutual pairs or shell co-members, plus Public-scope posts by
+    /// followed users and by any public-opt-in author whose Chronicles section
+    /// sits at the Everyone tier - stranger slices only admit Public-scope rows.
     /// </summary>
     private async Task CollectFeedBlogsAsync(List<string> gids,
         FeedCursor? cursor, int perSource, List<SyncshellCommunityFeedItemDto> sink)
@@ -799,7 +799,16 @@ public partial class SpheneHub
         // Everyone-tier Chronicles section, no block either direction.
         var followed = new HashSet<string>(await FollowingAuthorUidsAsync()
             .ConfigureAwait(false), StringComparer.Ordinal);
-        if (related.Count == 0 && followed.Count == 0) return;
+        // The discoverability slice: every public-opt-in profile publishing its
+        // Chronicles section at the Everyone tier - no follow required.
+        var publicAuthors = new HashSet<string>(await DbContext.UserProfileData.AsNoTracking()
+            .Where(p => p.PublicProfileOptIn && !p.ProfileDisabled && !p.FlaggedForReport
+                && p.UserUID != UserUID
+                && (p.ProfileVisibility & (int)ProfileVisibility.HideBlog) == 0
+                && (p.ProfileAudience & (int)ProfileVisibility.HideBlog) != 0)
+            .Select(p => p.UserUID).ToListAsync().ConfigureAwait(false),
+            StringComparer.Ordinal);
+        if (related.Count == 0 && followed.Count == 0 && publicAuthors.Count == 0) return;
 
         // Block in either direction seals the author off entirely.
         var blocked = new HashSet<string>(await DbContext.UserBlocks.AsNoTracking()
@@ -822,7 +831,8 @@ public partial class SpheneHub
         // blocked or profile-hidden authors can't starve the eligible rows behind them.
         // A followed non-related author emits only Public-scope rows - Pairs stays reserved for the paired audience.
         var q = ApplyFeedKeyset(DbContext.UserProfileBlogPosts.AsNoTracking()
-            .Where(b => (validProfiles.Contains(b.UserUID) || followed.Contains(b.UserUID))
+            .Where(b => (validProfiles.Contains(b.UserUID) || followed.Contains(b.UserUID)
+                    || publicAuthors.Contains(b.UserUID))
                 && b.VisibilityScope != (int)BlogVisibilityScope.Private
                 && (related.Contains(b.UserUID)
                     || b.VisibilityScope == (int)BlogVisibilityScope.Public)

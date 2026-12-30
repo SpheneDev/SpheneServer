@@ -1517,6 +1517,16 @@ public partial class SpheneHub
                 NewUserProfileData(dto, effectiveSupporter)).ConfigureAwait(false);
         }
 
+        // The avatar bytes travel to community/media via the client's upload - the server
+        // derives the same content hash and records the binding so search rows can emit it.
+        if (!string.IsNullOrEmpty(dto.ProfilePictureBase64))
+        {
+            await _communityMedia.RecordMediaAsync(DbContext,
+                CommunityMediaService.ComputeMediaHash(dto.ProfilePictureBase64),
+                UserUID, "image/png", (long)(dto.ProfilePictureBase64.Length * 3 / 4.0))
+                .ConfigureAwait(false);
+        }
+
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
         var allPairedUsers = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
@@ -1540,10 +1550,13 @@ public partial class SpheneHub
         if (string.Equals("", dto.ProfilePictureBase64, StringComparison.OrdinalIgnoreCase))
         {
             existingData.Base64ProfileImage = null;
+            existingData.ProfileImageMediaHash = null;
         }
         else if (dto.ProfilePictureBase64 != null)
         {
             existingData.Base64ProfileImage = dto.ProfilePictureBase64;
+            existingData.ProfileImageMediaHash =
+                CommunityMediaService.ComputeMediaHash(dto.ProfilePictureBase64);
         }
 
         if (dto.IsNSFW != null)
@@ -1616,6 +1629,8 @@ public partial class SpheneHub
     {
         UserUID = dto.User.UID,
         Base64ProfileImage = dto.ProfilePictureBase64 ?? null,
+        ProfileImageMediaHash = string.IsNullOrEmpty(dto.ProfilePictureBase64)
+            ? null : CommunityMediaService.ComputeMediaHash(dto.ProfilePictureBase64),
         UserDescription = dto.Description ?? null,
         StatusMessage = dto.StatusMessage ?? null,
         ProfileTags = dto.Tags ?? null,

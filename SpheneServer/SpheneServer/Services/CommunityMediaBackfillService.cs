@@ -146,6 +146,22 @@ public sealed class CommunityMediaBackfillService : BackgroundService
             }
         }
 
+        // User profile avatars - the hash column predates the media pipeline, so
+        // pre-feature rows carry base64 without a resolvable hash.
+        var profiles = await ctx.UserProfileData
+            .Where(p => p.Base64ProfileImage != null && p.ProfileImageMediaHash == null)
+            .OrderBy(p => p.UserUID).Take(BatchSize).ToListAsync(token).ConfigureAwait(false);
+        foreach (var p in profiles)
+        {
+            var hash = await MigrateOneAsync(uploadBase, p.Base64ProfileImage!, token)
+                .ConfigureAwait(false);
+            if (hash == null) continue;
+            p.ProfileImageMediaHash = hash;
+            await RecordAsync(ctx, hash, p.UserUID, "image/png", null, token)
+                .ConfigureAwait(false);
+            migrated++;
+        }
+
         if (migrated > 0)
         {
             await ctx.SaveChangesAsync(token).ConfigureAwait(false);
