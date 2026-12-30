@@ -1,5 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
 using Sphene.API.Data.Enum;
 using Sphene.API.Dto.Group;
 using SpheneServer.Services;
@@ -19,6 +23,32 @@ namespace SpheneServer.Hubs;
 public partial class SpheneHub
 {
     private const int FeedPageSizeMax = 30;
+    private const int FeedThumbnailSizeCap = 200_000;
+
+    /// <summary>
+    /// Feed-card thumbnail: big originals get downscaled server-side,
+    /// small ones pass through as-is - feed cards always have art.
+    /// </summary>
+    private static string? FeedThumb(string? imageBase64)
+    {
+        if (imageBase64 == null) return null;
+        try
+        {
+            var raw = Convert.FromBase64String(imageBase64);
+            if (raw.Length <= FeedThumbnailSizeCap) return imageBase64;
+            using var image = Image.Load<Rgba32>(raw);
+            image.Mutate(x => x.Resize(256, 0));
+            using var ms = new MemoryStream();
+            image.SaveAsJpeg(ms, new JpegEncoder { Quality = 70 });
+            var encoded = ms.ToArray();
+            return encoded.Length <= FeedThumbnailSizeCap
+                ? Convert.ToBase64String(encoded) : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Keyset-paged community feed - see class remarks for the cursor + honesty contract.
@@ -87,6 +117,11 @@ public partial class SpheneHub
         // Blog origin rule (E1): author must be a mutual pair or shell co-member -
         // GetAllPairedUnpausedUsers covers both. Scope and block checks apply on top.
         await CollectFeedBlogsAsync(gids, cursor, perSource, items).ConfigureAwait(false);
+        // Followed users' gallery photos - the same Everyone-tier gate the
+        // Following feed applies to their chronicles.
+        var photoOwners = await FollowingPhotoOwnerUidsAsync().ConfigureAwait(false);
+        await CollectFollowingPhotosAsync(photoOwners, cursor, perSource, items)
+            .ConfigureAwait(false);
 
         // Full tuple predicate, deterministic order, page trim - take+1
         // detects "more pages" without a second count pass.
@@ -750,14 +785,21 @@ public partial class SpheneHub
         }
     }
 
-    /// <summary>Blog posts by mutual pairs or shell co-members - origin rule +
-    /// per-scope ACL; arbitrary public blogs never enter (Phase-5 E1).</summary>
+    /// <summary>
+    /// Blog posts by mutual pairs or shell co-members, plus followed users'
+    /// Public-scope posts - the stranger slice only admits the Everyone audience.
+    /// Arbitrary non-followed public blogs never enter (Phase-5 E1).
+    /// </summary>
     private async Task CollectFeedBlogsAsync(List<string> gids,
         FeedCursor? cursor, int perSource, List<SyncshellCommunityFeedItemDto> sink)
     {
         var related = new HashSet<string>(await GetAllPairedUnpausedUsers()
             .ConfigureAwait(false), StringComparer.Ordinal);
-        if (related.Count == 0) return;
+        // Followed authors arrive pre-gated: public opt-in, healthy profile,
+        // Everyone-tier Chronicles section, no block either direction.
+        var followed = new HashSet<string>(await FollowingAuthorUidsAsync()
+            .ConfigureAwait(false), StringComparer.Ordinal);
+        if (related.Count == 0 && followed.Count == 0) return;
 
         // Block in either direction seals the author off entirely.
         var blocked = new HashSet<string>(await DbContext.UserBlocks.AsNoTracking()
@@ -778,11 +820,13 @@ public partial class SpheneHub
         var now = DateTime.UtcNow;
         // Author eligibility + publication go into SQL before the take - drafts,
         // blocked or profile-hidden authors can't starve the eligible rows behind them.
+        // A followed non-related author emits only Public-scope rows - Pairs stays reserved for the paired audience.
         var q = ApplyFeedKeyset(DbContext.UserProfileBlogPosts.AsNoTracking()
-            .Where(b => related.Contains(b.UserUID)
+            .Where(b => (validProfiles.Contains(b.UserUID) || followed.Contains(b.UserUID))
                 && b.VisibilityScope != (int)BlogVisibilityScope.Private
+                && (related.Contains(b.UserUID)
+                    || b.VisibilityScope == (int)BlogVisibilityScope.Public)
                 && !blocked.Contains(b.UserUID)
-                && validProfiles.Contains(b.UserUID)
                 && (b.Status == (int)ContentPublishStatus.Published
                     || (b.Status == (int)ContentPublishStatus.Scheduled
                         && b.ScheduledForUtc <= now))),
@@ -794,6 +838,8 @@ public partial class SpheneHub
             .Select(b => new { b.Id, b.UserUID, b.Title, b.Body,
                 b.CreatedAt, b.CoverMediaHash, b.CommentCount, b.ViewCount })
             .ToListAsync().ConfigureAwait(false);
+        var nsfwAuthors = await NsfwProfileOwnersAsync(
+            rows.Select(b => b.UserUID).ToList()).ConfigureAwait(false);
 
         foreach (var b in rows)
         {
@@ -802,6 +848,7 @@ public partial class SpheneHub
                 SyncshellFeedItemKind.Blog, b.Id, b.Title, Snip(b.Body), b.CreatedAt,
                 Section: null, ItemId: b.Id, ActorUid: b.UserUID,
                 ThumbnailMediaHash: b.CoverMediaHash, TargetOwnerUid: b.UserUID,
+                OwnerIsNsfw: nsfwAuthors.Contains(b.UserUID),
                 CommentCount: b.CommentCount, ViewCount: b.ViewCount));
         }
     }

@@ -2792,7 +2792,6 @@ public partial class SpheneHub
         int? pagedTake = null)
     {
         var perKind = pagedTake ?? 12;
-        const int thumbnailSizeCap = 200_000;
         var items = new List<SyncshellCommunityFeedItemDto>(perKind * 3);
 
         var newsQuery = ApplyFeedKeyset(
@@ -2858,40 +2857,13 @@ public partial class SpheneHub
             .ToListAsync().ConfigureAwait(false);
         foreach (var g in photos)
         {
-            // real thumbnails: big originals get downscaled server-side,
-            // small ones pass through as-is · feed cards always have art.
-            string? thumb = null;
-            if (g.ImageBase64 != null)
-            {
-                try
-                {
-                    var raw = Convert.FromBase64String(g.ImageBase64);
-                    if (raw.Length <= thumbnailSizeCap)
-                    {
-                        thumb = g.ImageBase64;
-                    }
-                    else
-                    {
-                        using var image = Image.Load<Rgba32>(raw);
-                        image.Mutate(x => x.Resize(256, 0));
-                        using var ms = new MemoryStream();
-                        image.SaveAsJpeg(ms, new JpegEncoder { Quality = 70 });
-                        var encoded = ms.ToArray();
-                        thumb = encoded.Length <= thumbnailSizeCap
-                            ? Convert.ToBase64String(encoded) : null;
-                    }
-                }
-                catch (Exception)
-                {
-                    thumb = null;
-                }
-            }
             items.Add(new SyncshellCommunityFeedItemDto(
                 g.GroupGID, aliases.GetValueOrDefault(g.GroupGID),
                 accents.GetValueOrDefault(g.GroupGID),
                 SyncshellFeedItemKind.Photo, g.Id,
                 string.IsNullOrWhiteSpace(g.Caption) ? "New photo" : g.Caption!,
-                g.FileName, g.CreatedAt, thumb, ThumbnailMediaHash: g.ImageMediaHash));
+                g.FileName, g.CreatedAt, FeedThumb(g.ImageBase64),
+                ThumbnailMediaHash: g.ImageMediaHash));
         }
 
         return items;

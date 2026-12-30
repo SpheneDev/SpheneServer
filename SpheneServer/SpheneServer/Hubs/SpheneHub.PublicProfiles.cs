@@ -296,16 +296,50 @@ public partial class SpheneHub
         var take = Math.Clamp(dto.Take, 1, FeedPageSizeMax);
         var cursor = DecodeFeedCursor(dto.Cursor);
         var now = DateTime.UtcNow;
+        var perSource = take * 2 + 1;
 
         // Followed authors whose profile is currently publicly eligible and whose Chronicles section isn't field-hidden. Blocks
-        // in either direction cut the author from this page.
+        // in either direction cut the author from this page. Photos gate on the Gallery section the same way.
         var authors = await FollowingAuthorUidsAsync().ConfigureAwait(false);
-        if (authors.Count == 0)
+        var photoOwners = await FollowingPhotoOwnerUidsAsync().ConfigureAwait(false);
+        if (authors.Count == 0 && photoOwners.Count == 0)
         {
             return new SyncshellCommunityFeedPageDto([], null);
         }
 
-        // Visibility filter lands in SQL before the take - a window full of ineligible rows must not starve later eligible ones.
+        // Per-source keyset at selection - a window full of ineligible rows must not starve the eligible rows behind it.
+        var items = new List<SyncshellCommunityFeedItemDto>(perSource * 2);
+        await CollectFollowingBlogsAsync(authors, cursor, perSource, now, items)
+            .ConfigureAwait(false);
+        await CollectFollowingPhotosAsync(photoOwners, cursor, perSource, items)
+            .ConfigureAwait(false);
+
+        var candidates = items.Where(i => CursorAdmits(cursor, i))
+            .OrderByDescending(i => i.TimestampUtc)
+            .ThenBy(i => (int)i.Kind)
+            .ThenByDescending(i => i.ItemId ?? i.Id)
+            .ThenBy(i => i.ActorUid, StringComparer.Ordinal)
+            .ThenBy(i => i.FeedRowKey, StringComparer.Ordinal)
+            .Take(take + 1).ToList();
+        var saturated = candidates.Count > take;
+        var page = candidates.Take(take).ToList();
+
+        var names = await ResolveFeedActorNamesAsync(page).ConfigureAwait(false);
+        page = page.Select(i => i.ActorUid != null
+                && names.TryGetValue(i.ActorUid, out var n)
+            ? i with { ActorDisplayName = n } : i).ToList();
+        page = await FillFeedEngagementAsync(page).ConfigureAwait(false);
+        var next = saturated && page.Count > 0
+            ? EncodeFeedCursor(page[^1]) : null;
+        return new SyncshellCommunityFeedPageDto(page, next);
+    }
+
+    /// <summary>Followed authors' Public-scope Chronicles - keyset-paged candidates into the shared merge.</summary>
+    private async Task CollectFollowingBlogsAsync(List<string> authors,
+        FeedCursor? cursor, int perSource, DateTime now,
+        List<SyncshellCommunityFeedItemDto> sink)
+    {
+        if (authors.Count == 0) return;
         var q = DbContext.UserProfileBlogPosts.AsNoTracking()
             .Where(b => authors.Contains(b.UserUID)
                 && b.VisibilityScope == (int)BlogVisibilityScope.Public
@@ -315,39 +349,65 @@ public partial class SpheneHub
         q = ApplyFeedKeyset(q, cursor, SyncshellFeedItemKind.Blog,
             b => b.CreatedAt, b => b.Id);
         var rows = await q.OrderByDescending(b => b.CreatedAt)
-            .ThenByDescending(b => b.Id).Take(take + 1)
+            .ThenByDescending(b => b.Id).Take(perSource)
             .Select(b => new
             {
                 b.Id, b.Title, b.Body, b.CreatedAt, b.CoverMediaHash, b.UserUID,
                 b.CommentCount, b.ViewCount,
             })
             .ToListAsync().ConfigureAwait(false);
+        var nsfwAuthors = await NsfwProfileOwnersAsync(
+            rows.Select(b => b.UserUID).ToList()).ConfigureAwait(false);
+        foreach (var b in rows)
+        {
+            sink.Add(new SyncshellCommunityFeedItemDto(
+                string.Empty, null, null,
+                SyncshellFeedItemKind.Blog, b.Id, b.Title, Snip(b.Body), b.CreatedAt,
+                Section: null, ItemId: b.Id, ActorUid: b.UserUID,
+                ThumbnailMediaHash: b.CoverMediaHash, TargetOwnerUid: b.UserUID,
+                OwnerIsNsfw: nsfwAuthors.Contains(b.UserUID),
+                CommentCount: b.CommentCount, ViewCount: b.ViewCount));
+        }
+    }
 
-        // The +1 row only proves a follow-up page exists -
-        // never delivered. The cursor must bind the last ACTUALLY emitted row or that proof row would be skipped.
-        var delivered = rows.Take(take).ToList();
-        var nsfwAuthors = (await DbContext.UserProfileData.AsNoTracking()
-            .Where(p => authors.Contains(p.UserUID) && p.IsNSFW)
-            .Select(p => p.UserUID).ToListAsync().ConfigureAwait(false))
-            .ToHashSet(StringComparer.Ordinal);
-
-        var page = delivered.Select(b => new SyncshellCommunityFeedItemDto(
-            string.Empty, null, null,
-            SyncshellFeedItemKind.Blog, b.Id, b.Title, Snip(b.Body), b.CreatedAt,
-            Section: null, ItemId: b.Id, ActorUid: b.UserUID,
-            ThumbnailMediaHash: b.CoverMediaHash, TargetOwnerUid: b.UserUID,
-            OwnerIsNsfw: nsfwAuthors.Contains(b.UserUID),
-            CommentCount: b.CommentCount, ViewCount: b.ViewCount))
-            .ToList();
-
-        var names = await ResolveFeedActorNamesAsync(page).ConfigureAwait(false);
-        page = page.Select(i => i.ActorUid != null
-                && names.TryGetValue(i.ActorUid, out var n)
-            ? i with { ActorDisplayName = n } : i).ToList();
-        page = await FillFeedEngagementAsync(page).ConfigureAwait(false);
-        var next = rows.Count > take && page.Count > 0
-            ? EncodeFeedCursor(page[^1]) : null;
-        return new SyncshellCommunityFeedPageDto(page, next);
+    /// <summary>
+    /// Gallery photos of followed users whose Gallery section sits at the Everyone tier -
+    /// the same public gate the Following feed applies to chronicles. FeedRowKey "u"
+    /// keeps profile rows distinct from shell-gallery photos on an identical sort tuple.
+    /// </summary>
+    private async Task CollectFollowingPhotosAsync(List<string> owners,
+        FeedCursor? cursor, int perSource,
+        List<SyncshellCommunityFeedItemDto> sink)
+    {
+        if (owners.Count == 0) return;
+        var q = DbContext.UserProfileGalleryImages.AsNoTracking()
+            .Where(g => owners.Contains(g.UserUID));
+        q = ApplyFeedKeyset(q, cursor, SyncshellFeedItemKind.Photo,
+            g => g.CreatedAt, g => g.Id);
+        var rows = await q.OrderByDescending(g => g.CreatedAt)
+            .ThenByDescending(g => g.Id).Take(perSource)
+            .Select(g => new
+            {
+                g.Id, g.UserUID, g.Caption, g.FileName,
+                g.ImageBase64, g.ImageMediaHash, g.CreatedAt,
+            })
+            .ToListAsync().ConfigureAwait(false);
+        var nsfwOwners = await NsfwProfileOwnersAsync(
+            rows.Select(g => g.UserUID).ToList()).ConfigureAwait(false);
+        foreach (var g in rows)
+        {
+            sink.Add(new SyncshellCommunityFeedItemDto(
+                string.Empty, null, null,
+                SyncshellFeedItemKind.Photo, g.Id,
+                string.IsNullOrWhiteSpace(g.Caption) ? "New photo" : g.Caption!,
+                g.FileName, g.CreatedAt, FeedThumb(g.ImageBase64),
+                Section: null, ItemId: g.Id, ActorUid: g.UserUID,
+                TargetOwnerUid: g.UserUID,
+                OwnerIsNsfw: nsfwOwners.Contains(g.UserUID),
+                ThumbnailMediaHash: g.ImageMediaHash,
+                FullMediaHash: g.ImageMediaHash,
+                FeedRowKey: "u"));
+        }
     }
 
     /// <summary>
@@ -365,13 +425,17 @@ public partial class SpheneHub
 
         var items = await CollectForYouCommunityAsync().ConfigureAwait(false);
         var authors = await FollowingAuthorUidsAsync().ConfigureAwait(false);
+        var photoOwners = await FollowingPhotoOwnerUidsAsync().ConfigureAwait(false);
         var authorSet = authors.ToHashSet(StringComparer.Ordinal);
-        await CollectForYouFollowingBlogsAsync(authors, now, items)
+        await CollectFollowingBlogsAsync(authors, null, 20, now, items)
+            .ConfigureAwait(false);
+        await CollectFollowingPhotosAsync(photoOwners, null, 20, items)
             .ConfigureAwait(false);
 
         // A followed author's post can surface through both the related blog
-        // collector and the followed-author slice - dedupe on content key.
-        items = items.GroupBy(i => (i.Kind, i.ItemId ?? i.Id))
+        // collector and the followed-author slice - dedupe on content key. FeedRowKey
+        // separates profile photos from shell-gallery photos on the same tuple.
+        items = items.GroupBy(i => (i.Kind, i.ItemId ?? i.Id, i.FeedRowKey))
             .Select(g => g.First()).ToList();
 
         var names = await ResolveFeedActorNamesAsync(items).ConfigureAwait(false);
@@ -435,40 +499,6 @@ public partial class SpheneHub
         return items;
     }
 
-    /// <summary>Followed authors' public Chronicles - the same visibility
-    /// gate the Following feed applies, bounded to the newest candidates.</summary>
-    private async Task CollectForYouFollowingBlogsAsync(List<string> authors,
-        DateTime now, List<SyncshellCommunityFeedItemDto> sink)
-    {
-        if (authors.Count == 0) return;
-        const int perSource = 20;
-        var rows = await DbContext.UserProfileBlogPosts.AsNoTracking()
-            .Where(b => authors.Contains(b.UserUID)
-                && b.VisibilityScope == (int)BlogVisibilityScope.Public
-                && (b.Status == (int)ContentPublishStatus.Published
-                    || (b.Status == (int)ContentPublishStatus.Scheduled
-                        && b.ScheduledForUtc <= now)))
-            .OrderByDescending(b => b.CreatedAt).ThenByDescending(b => b.Id)
-            .Take(perSource)
-            .Select(b => new { b.Id, b.UserUID, b.Title, b.Body, b.CreatedAt,
-                b.CoverMediaHash, b.CommentCount, b.ViewCount })
-            .ToListAsync().ConfigureAwait(false);
-        var nsfwAuthors = (await DbContext.UserProfileData.AsNoTracking()
-            .Where(p => authors.Contains(p.UserUID) && p.IsNSFW)
-            .Select(p => p.UserUID).ToListAsync().ConfigureAwait(false))
-            .ToHashSet(StringComparer.Ordinal);
-        foreach (var b in rows)
-        {
-            sink.Add(new SyncshellCommunityFeedItemDto(
-                string.Empty, null, null,
-                SyncshellFeedItemKind.Blog, b.Id, b.Title, Snip(b.Body),
-                b.CreatedAt, Section: null, ItemId: b.Id, ActorUid: b.UserUID,
-                ThumbnailMediaHash: b.CoverMediaHash, TargetOwnerUid: b.UserUID,
-                OwnerIsNsfw: nsfwAuthors.Contains(b.UserUID),
-                CommentCount: b.CommentCount, ViewCount: b.ViewCount));
-        }
-    }
-
     /// <summary>
     /// Rank = (1 + engagement) x exp(-ageHours/48) x follow boost. ActivityUtc is the honest freshness anchor -
     /// a future StartUtc would fake recency.
@@ -498,5 +528,33 @@ public partial class SpheneHub
                 f => f.TargetUID, p => p.UserUID, (f, p) => f.TargetUID)
             .Where(u => !blocked.Contains(u))
             .ToListAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Followed users whose Gallery section is Everyone-visible - the photo twin of
+    /// <see cref="FollowingAuthorUidsAsync"/>. Following grants read of Everyone-tier content only.
+    /// </summary>
+    private async Task<List<string>> FollowingPhotoOwnerUidsAsync()
+    {
+        var blocked = await CallerBlockSetAsync().ConfigureAwait(false);
+        return await DbContext.UserFollows.AsNoTracking()
+            .Where(f => f.FollowerUID == UserUID)
+            .Join(DbContext.UserProfileData.AsNoTracking()
+                .Where(p => p.PublicProfileOptIn && !p.ProfileDisabled && !p.FlaggedForReport
+                    && (p.ProfileVisibility & (int)ProfileVisibility.HideGallery) == 0
+                    && (p.ProfileAudience & (int)ProfileVisibility.HideGallery) != 0),
+                f => f.TargetUID, p => p.UserUID, (f, p) => f.TargetUID)
+            .Where(u => !blocked.Contains(u))
+            .ToListAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Which of the given uids carry an NSFW-flagged profile - one query for a page of emitted rows.</summary>
+    private async Task<HashSet<string>> NsfwProfileOwnersAsync(IReadOnlyCollection<string> uids)
+    {
+        if (uids.Count == 0) return new HashSet<string>(StringComparer.Ordinal);
+        return (await DbContext.UserProfileData.AsNoTracking()
+            .Where(p => uids.Contains(p.UserUID) && p.IsNSFW)
+            .Select(p => p.UserUID).ToListAsync().ConfigureAwait(false))
+            .ToHashSet(StringComparer.Ordinal);
     }
 }
