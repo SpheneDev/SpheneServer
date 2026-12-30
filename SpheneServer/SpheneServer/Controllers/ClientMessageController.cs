@@ -1,5 +1,6 @@
 using Sphene.API.SignalR;
 using SpheneServer.Hubs;
+using SpheneServer.Services;
 using SpheneShared.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -11,13 +12,16 @@ namespace SpheneServer.Controllers;
 [Authorize(Policy = "Internal")]
 public class ClientMessageController : Controller
 {
-    private ILogger<ClientMessageController> _logger;
-    private IHubContext<SpheneHub, ISpheneHub> _hubContext;
+    private readonly ILogger<ClientMessageController> _logger;
+    private readonly IHubContext<SpheneHub, ISpheneHub> _hubContext;
+    private readonly SupporterStatusPushService _supporterStatusPushService;
 
-    public ClientMessageController(ILogger<ClientMessageController> logger, IHubContext<SpheneHub, ISpheneHub> hubContext)
+    public ClientMessageController(ILogger<ClientMessageController> logger, IHubContext<SpheneHub, ISpheneHub> hubContext,
+        SupporterStatusPushService supporterStatusPushService)
     {
         _logger = logger;
         _hubContext = hubContext;
+        _supporterStatusPushService = supporterStatusPushService;
     }
 
     [Route("sendMessage")]
@@ -38,5 +42,16 @@ public class ClientMessageController : Controller
         }
 
         return Empty;
+    }
+
+    [Route("supporterStatus")]
+    [HttpPost]
+    public async Task<IActionResult> UpdateSupporterStatus(ClientSupporterStatusUpdate msg)
+    {
+        if (string.IsNullOrWhiteSpace(msg.UID)) return BadRequest();
+
+        _logger.LogInformation("Pushing supporter status to user {uid}", msg.UID);
+        var pushed = await _supporterStatusPushService.PushAsync(msg.UID, HttpContext.RequestAborted).ConfigureAwait(false);
+        return pushed ? Empty : NotFound();
     }
 }

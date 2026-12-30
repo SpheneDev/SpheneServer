@@ -12,6 +12,8 @@ using Newtonsoft.Json.Linq;
 using StackExchange.Redis;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace SpheneServices.Discord;
@@ -25,10 +27,12 @@ internal class DiscordBot : IHostedService
     private readonly ILogger<DiscordBot> _logger;
     private readonly IDbContextFactory<SpheneDbContext> _dbContextFactory;
     private readonly IServiceProvider _services;
+    private readonly ServerTokenGenerator _serverTokenGenerator;
     private InteractionService _interactionModule;
     private CancellationTokenSource? _clientConnectedCts;
     private readonly HttpClient _httpClient = new();
     private static readonly TimeSpan ChangelogPollInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan SupporterRolePollInterval = TimeSpan.FromMinutes(10);
     private static readonly RedisKey LastPostedReleaseKey = new RedisKey("discord:changelog:lastPosted:release");
     private static readonly RedisKey LastPostedTestBuildKey = new RedisKey("discord:changelog:lastPosted:testbuild");
     private static readonly RedisKey LastPostedReleaseHashKey = new RedisKey("discord:changelog:lastPostedHash:release");
@@ -36,9 +40,17 @@ internal class DiscordBot : IHostedService
     private static readonly RedisKey LastPostedReleaseMessageIdKey = new RedisKey("discord:changelog:lastPostedMessageId:release");
     private static readonly RedisKey LastPostedTestBuildMessageIdKey = new RedisKey("discord:changelog:lastPostedMessageId:testbuild");
 
+    private enum SupporterRoleUpdate
+    {
+        None,
+        Added,
+        Removed
+    }
+
     public DiscordBot(DiscordBotServices botServices, IServiceProvider services, IConfigurationService<ServicesConfiguration> configuration,
         IDbContextFactory<SpheneDbContext> dbContextFactory,
-        ILogger<DiscordBot> logger, IConnectionMultiplexer connectionMultiplexer)
+        ILogger<DiscordBot> logger, IConnectionMultiplexer connectionMultiplexer,
+        ServerTokenGenerator serverTokenGenerator)
     {
         _botServices = botServices;
         _services = services;
@@ -46,6 +58,7 @@ internal class DiscordBot : IHostedService
         _dbContextFactory = dbContextFactory;
         _logger = logger;
         _connectionMultiplexer = connectionMultiplexer;
+        _serverTokenGenerator = serverTokenGenerator;
         _discordClient = new(new DiscordSocketConfig()
         {
             DefaultRetryMode = RetryMode.AlwaysRetry,
@@ -78,12 +91,10 @@ internal class DiscordBot : IHostedService
             await _discordClient.StartAsync().ConfigureAwait(false);
 
             _discordClient.Ready += DiscordClient_Ready;
-            _discordClient.InteractionCreated += async (x) =>
-            {
-                var ctx = new SocketInteractionContext(_discordClient, x);
-                await _interactionModule.ExecuteCommandAsync(ctx, _services).ConfigureAwait(false);
-            };
+            _discordClient.InteractionCreated += OnInteractionCreated;
             _discordClient.UserJoined += OnUserJoined;
+            _discordClient.UserLeft += OnUserLeft;
+            _discordClient.GuildMemberUpdated += OnGuildMemberUpdated;
 
             await _botServices.Start().ConfigureAwait(false);
         }
@@ -99,10 +110,53 @@ internal class DiscordBot : IHostedService
             {
                 await _botServices.AddRegisteredRoleAsync(arg).ConfigureAwait(false);
             }
+
+            var supporterRoleId = GetSupporterRoleId();
+            if (supporterRoleId != null)
+            {
+                await SyncSupporterRoleForDiscordId(arg.Id, HasSupporterRole(arg, supporterRoleId.Value), CancellationToken.None).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to set user role on join");
+        }
+    }
+
+    private async Task OnInteractionCreated(SocketInteraction interaction)
+    {
+        var ctx = new SocketInteractionContext(_discordClient, interaction);
+        await _interactionModule.ExecuteCommandAsync(ctx, _services).ConfigureAwait(false);
+    }
+
+    private async Task OnGuildMemberUpdated(Cacheable<SocketGuildUser, ulong> cachedBefore, SocketGuildUser after)
+    {
+        try
+        {
+            var supporterRoleId = GetSupporterRoleId();
+            if (supporterRoleId == null) return;
+
+            var hasRole = HasSupporterRole(after, supporterRoleId.Value);
+            if (cachedBefore.HasValue && HasSupporterRole(cachedBefore.Value, supporterRoleId.Value) == hasRole) return;
+
+            await SyncSupporterRoleForDiscordId(after.Id, hasRole, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to process supporter role update for Discord user {discordId}", after.Id);
+        }
+    }
+
+    private async Task OnUserLeft(SocketGuild guild, SocketUser user)
+    {
+        try
+        {
+            if (GetSupporterRoleId() == null) return;
+            await SyncSupporterRoleForDiscordId(user.Id, false, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to remove supporter status for Discord user {discordId}", user.Id);
         }
     }
 
@@ -112,6 +166,12 @@ internal class DiscordBot : IHostedService
         {
             await _botServices.Stop().ConfigureAwait(false);
             _clientConnectedCts?.Cancel();
+
+            _discordClient.Ready -= DiscordClient_Ready;
+            _discordClient.InteractionCreated -= OnInteractionCreated;
+            _discordClient.UserJoined -= OnUserJoined;
+            _discordClient.UserLeft -= OnUserLeft;
+            _discordClient.GuildMemberUpdated -= OnGuildMemberUpdated;
 
             await _discordClient.LogoutAsync().ConfigureAwait(false);
             await _discordClient.StopAsync().ConfigureAwait(false);
@@ -350,13 +410,81 @@ internal class DiscordBot : IHostedService
                 await _botServices.LogToChannel($"Error during supporter role sync: {ex.Message}").ConfigureAwait(false);
             }
 
-            await Task.Delay(TimeSpan.FromHours(1), token).ConfigureAwait(false);
+            await Task.Delay(SupporterRolePollInterval, token).ConfigureAwait(false);
+        }
+    }
+
+    private ulong? GetSupporterRoleId()
+        => _configurationService.GetValueOrDefault<ulong?>(nameof(ServicesConfiguration.DiscordRoleSupporter), null);
+
+    private static bool HasSupporterRole(SocketGuildUser user, ulong supporterRoleId)
+        => user.Roles.Any(role => role.Id == supporterRoleId);
+
+    private static SupporterRoleUpdate ApplySupporterRoleUpdate(User? dbUser, bool hasRole)
+    {
+        if (dbUser == null || dbUser.IsSupporter == hasRole) return SupporterRoleUpdate.None;
+
+        dbUser.IsSupporter = hasRole;
+        return hasRole ? SupporterRoleUpdate.Added : SupporterRoleUpdate.Removed;
+    }
+
+    private async Task<bool> SyncSupporterRoleForDiscordId(ulong discordId, bool hasRole, CancellationToken token)
+    {
+        using var dbContext = await _dbContextFactory.CreateDbContextAsync(token).ConfigureAwait(false);
+        var lodestoneAuth = await dbContext.LodeStoneAuth
+            .Include(la => la.User)
+            .SingleOrDefaultAsync(la => la.DiscordId == discordId, token)
+            .ConfigureAwait(false);
+
+        var update = ApplySupporterRoleUpdate(lodestoneAuth?.User, hasRole);
+        if (update == SupporterRoleUpdate.None) return false;
+
+        await dbContext.SaveChangesAsync(token).ConfigureAwait(false);
+        if (update == SupporterRoleUpdate.Added)
+        {
+            _logger.LogInformation("User {uid} marked as supporter (Discord role updated)", lodestoneAuth!.User.UID);
+        }
+        else
+        {
+            _logger.LogInformation("User {uid} supporter status removed (Discord role updated)", lodestoneAuth!.User.UID);
+        }
+
+        await NotifySupporterStatusChanged(lodestoneAuth!.User.UID, token).ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task NotifySupporterStatusChanged(string uid, CancellationToken token)
+    {
+        var mainServerAddress = _configurationService.GetValueOrDefault<Uri>(nameof(ServicesConfiguration.MainServerAddress), null);
+        if (mainServerAddress == null) return;
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(mainServerAddress, "/msgc/supporterStatus"))
+            {
+                Content = JsonContent.Create(new ClientSupporterStatusUpdate(uid))
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _serverTokenGenerator.Token);
+
+            using var response = await _httpClient.SendAsync(request, token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("Supporter status push for user {uid} failed with HTTP {statusCode}", uid, response.StatusCode);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to push supporter status update for user {uid}", uid);
         }
     }
 
     private async Task ProcessSupporterRoles(CancellationToken token)
     {
-        var supporterRoleId = _configurationService.GetValueOrDefault<ulong?>(nameof(ServicesConfiguration.DiscordRoleSupporter), null);
+        var supporterRoleId = GetSupporterRoleId();
         if (supporterRoleId == null)
         {
             _logger.LogDebug("Supporter role ID not configured, skipping sync");
@@ -368,11 +496,11 @@ internal class DiscordBot : IHostedService
 
         var allLodestoneAuths = await dbContext.LodeStoneAuth
             .Include(la => la.User)
-            .AsNoTracking()
             .ToListAsync(token).ConfigureAwait(false);
 
         int addedSupporters = 0;
         int removedSupporters = 0;
+        var changedSupporters = new List<ClientSupporterStatusUpdate>();
 
         foreach (var lodestoneAuth in allLodestoneAuths)
         {
@@ -380,31 +508,30 @@ internal class DiscordBot : IHostedService
             if (lodestoneAuth.User == null) continue;
 
             var discordUser = await guild.GetUserAsync(lodestoneAuth.DiscordId).ConfigureAwait(false);
-            if (discordUser == null) continue;
+            var hasRole = discordUser?.RoleIds.Contains(supporterRoleId.Value) ?? false;
+            var update = ApplySupporterRoleUpdate(lodestoneAuth.User, hasRole);
+            if (update == SupporterRoleUpdate.None) continue;
 
-            var hasRole = discordUser.RoleIds.Contains(supporterRoleId.Value);
-            var dbUser = await dbContext.Users.SingleOrDefaultAsync(u => u.UID == lodestoneAuth.User.UID, token).ConfigureAwait(false);
-            if (dbUser == null) continue;
-
-            if (hasRole && !dbUser.IsSupporter)
+            changedSupporters.Add(new ClientSupporterStatusUpdate(lodestoneAuth.User.UID));
+            if (update == SupporterRoleUpdate.Added)
             {
-                dbUser.IsSupporter = true;
-                dbContext.Users.Update(dbUser);
                 addedSupporters++;
-                _logger.LogInformation("User {uid} marked as supporter (Discord role detected)", dbUser.UID);
+                _logger.LogInformation("User {uid} marked as supporter (Discord role detected)", lodestoneAuth.User.UID);
             }
-            else if (!hasRole && dbUser.IsSupporter)
+            else
             {
-                dbUser.IsSupporter = false;
-                dbContext.Users.Update(dbUser);
                 removedSupporters++;
-                _logger.LogInformation("User {uid} supporter status removed (Discord role no longer present)", dbUser.UID);
+                _logger.LogInformation("User {uid} supporter status removed (Discord role no longer present)", lodestoneAuth.User.UID);
             }
         }
 
         if (addedSupporters > 0 || removedSupporters > 0)
         {
             await dbContext.SaveChangesAsync(token).ConfigureAwait(false);
+            foreach (var changedSupporter in changedSupporters)
+            {
+                await NotifySupporterStatusChanged(changedSupporter.UID, token).ConfigureAwait(false);
+            }
             await _botServices.LogToChannel($"Supporter role sync complete. Added: {addedSupporters}, Removed: {removedSupporters}").ConfigureAwait(false);
         }
         else

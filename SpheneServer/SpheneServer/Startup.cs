@@ -113,6 +113,7 @@ public class Startup
 
         services.AddSingleton<AnnouncementWriter>();
         services.AddSingleton<NotificationWriter>();
+        services.AddSingleton<SupporterStatusPushService>();
         services.AddSingleton<CommunityMediaService>();
         services.AddSingleton<PublishingService>();
         services.AddSingleton<EntityReferenceService>();
