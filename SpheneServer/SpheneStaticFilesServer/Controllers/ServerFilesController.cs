@@ -1108,8 +1108,11 @@ public class ServerFilesController : ControllerBase
     {
         SemaphoreSlim? fileLock = null;
         bool successfullyWaited = false;
-        while (!successfullyWaited && !requestAborted.IsCancellationRequested)
+        while (!successfullyWaited)
         {
+            // Cancellation must propagate, not fall through: returning a lock the
+            // caller never acquired lets the finally block release a foreign hold.
+            requestAborted.ThrowIfCancellationRequested();
             lock (_fileUploadLocks)
             {
                 if (!_fileUploadLocks.TryGetValue(hash, out fileLock))

@@ -123,157 +123,6 @@ public partial class SpheneWizardModule : InteractionModuleBase
     }
 
 
-    [ComponentInteraction("wizard-change-alias")]
-    public async Task ChangeAlias()
-    {
-        if (!(await ValidateInteraction().ConfigureAwait(false))) return;
-
-        await using var spheneDb = await GetDbContext().ConfigureAwait(false);
-        var primaryAuth = await spheneDb.LodeStoneAuth.Include(u => u.User)
-            .SingleOrDefaultAsync(e => e.DiscordId == Context.User.Id && e.StartedAt == null).ConfigureAwait(false);
-
-        EmbedBuilder eb = new();
-        ComponentBuilder cb = new();
-        if (primaryAuth == null || primaryAuth.User == null)
-        {
-            eb.WithTitle("No account found");
-            eb.WithDescription("You do not have a registered account. Please use Register to initialize your soul connection.");
-            eb.WithColor(Color.Red);
-            AddHome(cb);
-            await ModifyInteraction(eb, cb).ConfigureAwait(false);
-            return;
-        }
-
-        if (primaryAuth.User.IsAdmin != true && primaryAuth.User.IsModerator != true)
-        {
-            eb.WithTitle("Client-only");
-            eb.WithDescription("Your soul resonance identifier is managed in the Sphene client now. Open the identity settings there.");
-            eb.WithColor(Color.Red);
-            AddHome(cb);
-            await ModifyInteraction(eb, cb).ConfigureAwait(false);
-            return;
-        }
-
-        eb.WithTitle("Soul Identity Recalibration");
-        eb.WithDescription("Select the UID you want to assign a soul resonance identifier (alias) to.");
-        eb.WithColor(Color.Blue);
-        await AddUserSelection(spheneDb, cb, "wizard-change-alias-select").ConfigureAwait(false);
-        AddHome(cb);
-        await ModifyInteraction(eb, cb).ConfigureAwait(false);
-    }
-
-    [ComponentInteraction("wizard-change-alias-select")]
-    public async Task ChangeAliasSelect(string uid)
-    {
-        if (!(await ValidateInteraction().ConfigureAwait(false))) return;
-
-        await RespondWithModalAsync<ChangeAliasModal>($"wizard-change-alias-modal:{uid}").ConfigureAwait(false);
-    }
-
-    [ModalInteraction("wizard-change-alias-modal:*")]
-    public async Task ProcessChangeAlias(string uid, ChangeAliasModal modal)
-    {
-        await using var spheneDb = await GetDbContext().ConfigureAwait(false);
-        var primaryAuth = await spheneDb.LodeStoneAuth.Include(u => u.User)
-            .SingleOrDefaultAsync(e => e.DiscordId == Context.User.Id && e.StartedAt == null).ConfigureAwait(false);
-
-        EmbedBuilder eb = new();
-        ComponentBuilder cb = new();
-
-        if (primaryAuth == null || primaryAuth.User == null)
-        {
-            eb.WithTitle("Soul Resonance Error");
-            eb.WithDescription("Unable to update your alias. Please ensure you have a registered account.");
-            eb.WithColor(Color.Red);
-            AddHome(cb);
-            await ModifyModalInteraction(eb, cb).ConfigureAwait(false);
-            return;
-        }
-
-        if (primaryAuth.User.IsAdmin != true && primaryAuth.User.IsModerator != true)
-        {
-            eb.WithTitle("Unauthorized");
-            eb.WithDescription("Alias changes are performed in the Sphene client. This channel is reserved for staff.");
-            eb.WithColor(Color.Red);
-            AddHome(cb);
-            await ModifyModalInteraction(eb, cb).ConfigureAwait(false);
-            return;
-        }
-
-        var primaryUid = primaryAuth.User.UID;
-        var isOwnedUid = string.Equals(uid, primaryUid, StringComparison.Ordinal)
-                         || await spheneDb.Auth.AnyAsync(a => a.PrimaryUserUID == primaryUid && a.UserUID == uid).ConfigureAwait(false);
-        if (!isOwnedUid)
-        {
-            eb.WithTitle("Unauthorized");
-            eb.WithDescription("This UID is not associated with your Discord account.");
-            eb.WithColor(Color.Red);
-            cb.WithButton("Try Again", "wizard-change-alias", ButtonStyle.Primary, new Emoji("✨"));
-            AddHome(cb);
-            await ModifyModalInteraction(eb, cb).ConfigureAwait(false);
-            return;
-        }
-
-        var user = await spheneDb.Users.SingleOrDefaultAsync(u => u.UID == uid).ConfigureAwait(false);
-        if (user == null)
-        {
-            eb.WithTitle("Soul Resonance Error");
-            eb.WithDescription("The selected UID does not exist.");
-            eb.WithColor(Color.Red);
-            AddHome(cb);
-            await ModifyModalInteraction(eb, cb).ConfigureAwait(false);
-            return;
-        }
-
-        var newAlias = modal.NewAlias?.Trim() ?? string.Empty;
-        if (!Regex.IsMatch(newAlias, Sphene.API.Data.Constants.AliasValidationPattern))
-        {
-            eb.WithTitle("Invalid Identifier");
-            eb.WithDescription("The soul resonance identifier must be 5-15 characters: letters, digits, `.` `_` `-` - no spaces.");
-            eb.WithColor(Color.Red);
-            cb.WithButton("Try Again", "wizard-change-alias", ButtonStyle.Primary, new Emoji("✨"));
-            AddHome(cb);
-            await ModifyModalInteraction(eb, cb).ConfigureAwait(false);
-            return;
-        }
-
-        var aliasExists = await spheneDb.Users.AnyAsync(u => u.Alias == newAlias && u.UID != user.UID).ConfigureAwait(false);
-        if (aliasExists)
-        {
-            eb.WithTitle("Soul Identity Conflict");
-            eb.WithDescription($"The soul resonance identifier **{modal.NewAlias}** is already in use by another entity. Please choose a different identifier.");
-            eb.WithColor(Color.Red);
-            cb.WithButton("Try Again", "wizard-change-alias", ButtonStyle.Primary, new Emoji("✨"));
-            AddHome(cb);
-            await ModifyModalInteraction(eb, cb).ConfigureAwait(false);
-            return;
-        }
-
-        user.Alias = newAlias;
-        user.AliasChangedAt = DateTime.UtcNow;
-        try
-        {
-            await spheneDb.SaveChangesAsync().ConfigureAwait(false);
-        }
-        catch (DbUpdateException)
-        {
-            eb.WithTitle("Soul Identity Conflict");
-            eb.WithDescription($"The soul resonance identifier **{newAlias}** is already in use by another entity. Please choose a different identifier.");
-            eb.WithColor(Color.Red);
-            cb.WithButton("Try Again", "wizard-change-alias", ButtonStyle.Primary, new Emoji("✨"));
-            AddHome(cb);
-            await ModifyModalInteraction(eb, cb).ConfigureAwait(false);
-            return;
-        }
-
-        eb.WithTitle("Soul Identity Recalibrated");
-        eb.WithDescription($"UID **{uid}** has been successfully recalibrated to: **{newAlias}**" + Environment.NewLine + Environment.NewLine
-                           + "⚠️ **Important:** Please reconnect your Sphene Client once to activate the new identifier.");
-        eb.WithColor(Color.Green);
-        AddHome(cb);
-        await ModifyModalInteraction(eb, cb).ConfigureAwait(false);
-        await _botServices.LogToChannel($"{Context.User.Mention} changed alias for {uid} to {newAlias}").ConfigureAwait(false);
-    }
 
     [ComponentInteraction("wizard-home:*")]
     public async Task StartWizard(bool init = false)
@@ -289,13 +138,11 @@ public partial class SpheneWizardModule : InteractionModuleBase
         bool hasAccount = await spheneDb.LodeStoneAuth.AnyAsync(u => u.DiscordId == Context.User.Id && u.StartedAt == null).ConfigureAwait(false);
         
         string currentAlias = null;
-        bool isStaff = false;
         if (hasAccount)
         {
             var existingAuth = await spheneDb.LodeStoneAuth.Include(u => u.User)
                 .SingleOrDefaultAsync(e => e.DiscordId == Context.User.Id && e.StartedAt == null).ConfigureAwait(false);
             currentAlias = existingAuth?.User?.Alias;
-            isStaff = existingAuth?.User?.IsAdmin == true || existingAuth?.User?.IsModerator == true;
         }
 
         if (init)
@@ -331,7 +178,6 @@ public partial class SpheneWizardModule : InteractionModuleBase
             + (!hasAccount ? string.Empty : ("- Check your soul resonance status press \"ℹ️ User Info\"" + Environment.NewLine))
             + (hasAccount ? string.Empty : ("- Initialize new soul connection press \"⚛ Register\"" + Environment.NewLine))
             + (hasAccount ? string.Empty : ("- Reestablish soul link to a different Discord account press \"🔗 Relink\"" + Environment.NewLine))
-            + (!isStaff ? string.Empty : ("- Recalibrate a soul resonance identifier press \"✨ Soul Identity\"" + Environment.NewLine))
             + (!hasAccount ? string.Empty : ("- Generate an additional soul fragment (secondary UID) press \"➕ New UID\"" + Environment.NewLine))
             + (!hasAccount ? string.Empty : ("- Generate a new electrope key press \"🔑 New Key\"" + Environment.NewLine))
             + (!hasAccount ? string.Empty : ("- Sever soul connections with \"⚠️ Delete\""));
@@ -347,10 +193,6 @@ public partial class SpheneWizardModule : InteractionModuleBase
         else
         {
             cb.WithButton("User Info", "wizard-userinfo", ButtonStyle.Secondary, new Emoji("ℹ️"));
-            if (isStaff)
-            {
-                cb.WithButton("Soul Identity", "wizard-change-alias", ButtonStyle.Secondary, new Emoji("✨"));
-            }
             cb.WithButton("New UID", "wizard-newuid", ButtonStyle.Secondary, new Emoji("➕"));
             cb.WithButton("New Key", "wizard-newkey", ButtonStyle.Secondary, new Emoji("🔑"));
             cb.WithButton("Delete", "wizard-delete", ButtonStyle.Danger, new Emoji("⚠️"));
@@ -603,11 +445,5 @@ public class ConfirmDeletionModal : IModal
     public string Delete { get; set; }
 }
 
-public class ChangeAliasModal : IModal
-{
-    public string Title => "Soul Identity Recalibration";
 
-    [InputLabel("Enter your new soul identifier")]
-    [ModalTextInput("new_alias", TextInputStyle.Short, "5-15 characters", 5, 15)]
-    public string NewAlias { get; set; }
-}
+

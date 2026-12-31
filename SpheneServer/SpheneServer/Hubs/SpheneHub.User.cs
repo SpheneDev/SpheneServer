@@ -1507,24 +1507,33 @@ public partial class SpheneHub
             }
         }
 
+        // The avatar bytes travel to community/media via the client's upload - the server
+        // derives the same content hash and records the binding so search rows can emit it.
+        // Stamping is gated on the upload having landed: old clients send base64 without
+        // uploading, and a stamped-but-missing hash 404s for every viewer of the row.
+        string? uploadedAvatarMediaHash = null;
+        if (!string.IsNullOrEmpty(dto.ProfilePictureBase64))
+        {
+            var avatarMediaHash = CommunityMediaService.ComputeMediaHash(dto.ProfilePictureBase64);
+            var avatarUploaded = await DbContext.Files.AsNoTracking()
+                .AnyAsync(f => f.Hash == avatarMediaHash && f.Uploaded).ConfigureAwait(false);
+            if (avatarUploaded)
+            {
+                uploadedAvatarMediaHash = avatarMediaHash;
+                await _communityMedia.RecordMediaAsync(DbContext,
+                    avatarMediaHash, UserUID, "image/png",
+                    (long)(dto.ProfilePictureBase64.Length * 3 / 4.0)).ConfigureAwait(false);
+            }
+        }
+
         if (existingData != null)
         {
-            ApplyProfilePatch(existingData, dto, effectiveSupporter);
+            ApplyProfilePatch(existingData, dto, effectiveSupporter, uploadedAvatarMediaHash);
         }
         else
         {
             await DbContext.UserProfileData.AddAsync(
-                NewUserProfileData(dto, effectiveSupporter)).ConfigureAwait(false);
-        }
-
-        // The avatar bytes travel to community/media via the client's upload - the server
-        // derives the same content hash and records the binding so search rows can emit it.
-        if (!string.IsNullOrEmpty(dto.ProfilePictureBase64))
-        {
-            await _communityMedia.RecordMediaAsync(DbContext,
-                CommunityMediaService.ComputeMediaHash(dto.ProfilePictureBase64),
-                UserUID, "image/png", (long)(dto.ProfilePictureBase64.Length * 3 / 4.0))
-                .ConfigureAwait(false);
+                NewUserProfileData(dto, effectiveSupporter, uploadedAvatarMediaHash)).ConfigureAwait(false);
         }
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
@@ -1545,7 +1554,7 @@ public partial class SpheneHub
     /// <summary>Patch semantics on the update path: a non-null dto field
     /// overwrites the stored value; empty-string image fields clear.</summary>
     private static void ApplyProfilePatch(UserProfileData existingData,
-        UserProfileDto dto, bool effectiveSupporter)
+        UserProfileDto dto, bool effectiveSupporter, string? uploadedAvatarMediaHash)
     {
         if (string.Equals("", dto.ProfilePictureBase64, StringComparison.OrdinalIgnoreCase))
         {
@@ -1555,8 +1564,7 @@ public partial class SpheneHub
         else if (dto.ProfilePictureBase64 != null)
         {
             existingData.Base64ProfileImage = dto.ProfilePictureBase64;
-            existingData.ProfileImageMediaHash =
-                CommunityMediaService.ComputeMediaHash(dto.ProfilePictureBase64);
+            existingData.ProfileImageMediaHash = uploadedAvatarMediaHash;
         }
 
         if (dto.IsNSFW != null)
@@ -1625,12 +1633,11 @@ public partial class SpheneHub
     }
 
     private static UserProfileData NewUserProfileData(UserProfileDto dto,
-        bool effectiveSupporter) => new()
+        bool effectiveSupporter, string? uploadedAvatarMediaHash) => new()
     {
         UserUID = dto.User.UID,
         Base64ProfileImage = dto.ProfilePictureBase64 ?? null,
-        ProfileImageMediaHash = string.IsNullOrEmpty(dto.ProfilePictureBase64)
-            ? null : CommunityMediaService.ComputeMediaHash(dto.ProfilePictureBase64),
+        ProfileImageMediaHash = uploadedAvatarMediaHash,
         UserDescription = dto.Description ?? null,
         StatusMessage = dto.StatusMessage ?? null,
         ProfileTags = dto.Tags ?? null,

@@ -1,11 +1,17 @@
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Sphene.API.Data;
+using Sphene.API.Dto.Group;
+using Sphene.API.SignalR;
 using Sphene.SpheneServer.Data;
+using SpheneServer.Hubs;
 using SpheneShared.Data;
 using SpheneShared.Models;
 using SpheneShared.Utils;
+using StackExchange.Redis.Extensions.Core.Abstractions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -146,11 +152,96 @@ public class PublicCitySyncshellService : IHostedService
         try
         {
             await EnsurePublicCitySyncshellsExist(dbContext, cancellationToken);
+            await EvictOfflineCityMembersAsync(dbContext, scope.ServiceProvider, cancellationToken);
             _logger.LogInformation("PublicCitySyncshellService started successfully");
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to initialize public city syncshells");
+        }
+    }
+
+    /// <summary>
+    /// Boot sweep for area-bound city syncshells: members whose presence is not live in
+    /// Redis are evicted. The disconnect path already removes a user on offline, so this
+    /// only reaps corpses - users who went away before that fix existed, or during a
+    /// crash where OnDisconnectedAsync never ran. Mirrors that path's protected set:
+    /// moderators, pinned members, group owner and assigned staff stay.
+    /// </summary>
+    private async Task EvictOfflineCityMembersAsync(SpheneDbContext dbContext,
+        IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var cityGids = await dbContext.AreaBoundSyncshells
+            .Select(a => a.GroupGID).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (cityGids.Count == 0) return;
+
+        var onlineUids = new HashSet<string>(StringComparer.Ordinal);
+        var redis = services.GetService<IRedisDatabase>();
+        if (redis != null)
+        {
+            // Presence scores are unix seconds at write time +70s - anything still
+            // above "now" belongs to a live connection (warm Redis, sibling shard).
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var live = await redis.Database.SortedSetRangeByScoreAsync(
+                OnlinePresence.OnlineUidsKey, now).ConfigureAwait(false);
+            foreach (var entry in live)
+            {
+                if (entry.HasValue) onlineUids.Add(entry.ToString());
+            }
+        }
+
+        var members = await dbContext.GroupPairs
+            .Where(p => cityGids.Contains(p.GroupGID))
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (members.Count == 0) return;
+
+        var owners = (await dbContext.Groups.Where(g => cityGids.Contains(g.GID))
+            .Select(g => new { g.GID, g.OwnerUID }).ToListAsync(cancellationToken).ConfigureAwait(false))
+            .ToHashSet();
+        var staff = (await dbContext.SyncshellCommunityStaffAssignments
+            .Where(s => cityGids.Contains(s.GroupGID))
+            .Select(s => new { s.GroupGID, s.UserUID }).ToListAsync(cancellationToken).ConfigureAwait(false))
+            .ToHashSet();
+
+        var evicted = members.Where(p =>
+            !onlineUids.Contains(p.GroupUserUID)
+            && !p.IsModerator && !p.IsPinned
+            && !owners.Contains(new { GID = p.GroupGID, OwnerUID = p.GroupUserUID })
+            && !staff.Contains(new { GroupGID = p.GroupGID, UserUID = p.GroupUserUID }))
+            .ToList();
+        if (evicted.Count == 0) return;
+
+        dbContext.GroupPairs.RemoveRange(evicted);
+
+        var evictedUids = evicted.Select(e => e.GroupUserUID)
+            .ToHashSet(StringComparer.Ordinal);
+        var allowances = await dbContext.CharaDataAllowances
+            .Where(a => a.AllowedGroupGID != null && cityGids.Contains(a.AllowedGroupGID)
+                && evictedUids.Contains(a.ParentUploaderUID))
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        dbContext.CharaDataAllowances.RemoveRange(allowances);
+
+        await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("City syncshell sweep: evicted {count} offline members ({allowances} shared-data allowances removed)",
+            evicted.Count, allowances.Count);
+
+        var hubContext = services.GetService<IHubContext<SpheneHub, ISpheneHub>>();
+        if (hubContext == null) return;
+
+        // Let remaining members drop the evicted rows live - matters when Redis is warm
+        // and sibling-shard clients stay connected through the restart.
+        var remainingByGid = members.Except(evicted)
+            .GroupBy(p => p.GroupGID)
+            .ToDictionary(g => g.Key, g => g.Select(p => p.GroupUserUID).ToList());
+        foreach (var pair in evicted)
+        {
+            var dto = new GroupPairDto(new GroupData(pair.GroupGID),
+                new UserData(pair.GroupUserUID));
+            if (remainingByGid.TryGetValue(pair.GroupGID, out var remaining))
+            {
+                await hubContext.Clients.Users(remaining)
+                    .Client_GroupPairLeft(dto).ConfigureAwait(false);
+            }
         }
     }
 

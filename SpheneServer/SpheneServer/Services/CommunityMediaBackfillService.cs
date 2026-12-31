@@ -147,18 +147,43 @@ public sealed class CommunityMediaBackfillService : BackgroundService
         }
 
         // User profile avatars - the hash column predates the media pipeline, so
-        // pre-feature rows carry base64 without a resolvable hash.
+        // pre-feature rows carry base64 without a resolvable hash. Also repairs
+        // stamped-but-unuploaded rows: a hash whose bytes never reached the file
+        // server 404s for every viewer until the upload is replayed.
         var profiles = await ctx.UserProfileData
-            .Where(p => p.Base64ProfileImage != null && p.ProfileImageMediaHash == null)
+            .Where(p => p.Base64ProfileImage != null)
+            .Where(p => p.ProfileImageMediaHash == null
+                || !ctx.Files.Any(f => f.Hash == p.ProfileImageMediaHash && f.Uploaded))
             .OrderBy(p => p.UserUID).Take(BatchSize).ToListAsync(token).ConfigureAwait(false);
         foreach (var p in profiles)
         {
             var hash = await MigrateOneAsync(uploadBase, p.Base64ProfileImage!, token)
                 .ConfigureAwait(false);
-            if (hash == null) continue;
+            if (hash == null)
+            {
+                // Undecodable payload with a stale advertisement - clear it so
+                // viewers stop 404ing on bytes that can never arrive.
+                if (p.ProfileImageMediaHash != null)
+                {
+                    p.ProfileImageMediaHash = null;
+                    migrated++;
+                }
+                continue;
+            }
+            var hadStamp = p.ProfileImageMediaHash != null;
             p.ProfileImageMediaHash = hash;
-            await RecordAsync(ctx, hash, p.UserUID, "image/png", null, token)
-                .ConfigureAwait(false);
+            if (hadStamp)
+            {
+                // The reference was already counted when the hash was stamped -
+                // only recreate the media row when it is missing entirely.
+                await EnsureRecordedAsync(ctx, hash, p.UserUID, "image/png", null, token)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await RecordAsync(ctx, hash, p.UserUID, "image/png", null, token)
+                    .ConfigureAwait(false);
+            }
             migrated++;
         }
 
@@ -208,6 +233,25 @@ public sealed class CommunityMediaBackfillService : BackgroundService
             existing.RefCount++; // another entity now references this blob
             return;
         }
+        ctx.CommunityMedia.Add(new SpheneShared.Models.CommunityMedia
+        {
+            Hash = hash,
+            UploaderUID = uploaderUid,
+            ContentType = contentType,
+            Size = size ?? 0,
+            RefCount = 1,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+
+    /// <summary>Adds the media row when missing without touching RefCount - used when
+    /// the referencing entity was already counted (repair path).</summary>
+    private static async Task EnsureRecordedAsync(SpheneDbContext ctx, string hash,
+        string? uploaderUid, string? contentType, long? size, CancellationToken token)
+    {
+        var exists = await ctx.CommunityMedia
+            .AnyAsync(m => m.Hash == hash, token).ConfigureAwait(false);
+        if (exists) return;
         ctx.CommunityMedia.Add(new SpheneShared.Models.CommunityMedia
         {
             Hash = hash,
