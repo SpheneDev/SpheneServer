@@ -62,7 +62,10 @@ internal class DiscordBot : IHostedService
         _discordClient = new(new DiscordSocketConfig()
         {
             DefaultRetryMode = RetryMode.AlwaysRetry,
-            GatewayIntents = GatewayIntents.AllUnprivileged | GatewayIntents.GuildMembers
+            // The bot only listens to guild-scoped events (Ready, InteractionCreated,
+            // UserJoined, UserLeft, GuildMemberUpdated); commands register per-guild.
+            // Requesting unused intents triggers a warning on every reconnect.
+            GatewayIntents = GatewayIntents.Guilds | GatewayIntents.GuildMembers
         });
 
         _discordClient.Log += Log;
@@ -194,7 +197,6 @@ internal class DiscordBot : IHostedService
         _botServices.UpdateGuild(guild);
         await _botServices.LogToChannel("Bot startup complete.").ConfigureAwait(false);
         _ = UpdateVanityRoles(guild, _clientConnectedCts.Token);
-        _ = RemoveUsersNotInVanityRole(_clientConnectedCts.Token);
         _ = RemoveUnregisteredUsers(_clientConnectedCts.Token);
         _ = SyncSupporterRoles(_clientConnectedCts.Token);
         _ = MonitorChangelogPostsAsync(_clientConnectedCts.Token);
@@ -293,6 +295,15 @@ internal class DiscordBot : IHostedService
 
     private Task Log(LogMessage msg)
     {
+        // Gateway reconnects are Discord-initiated control flow handled internally
+        // by ConnectionManager - surfacing them as warnings spams the log during
+        // every Discord-side rolling restart or zombied-session resumption.
+        if (msg.Exception is GatewayReconnectException)
+        {
+            _logger.LogDebug(msg.Exception, msg.Message);
+            return Task.CompletedTask;
+        }
+
         switch (msg.Severity)
         {
             case LogSeverity.Critical:
@@ -554,74 +565,6 @@ internal class DiscordBot : IHostedService
             token.ThrowIfCancellationRequested();
         }
         return supporterDiscordIds;
-    }
-
-    private async Task RemoveUsersNotInVanityRole(CancellationToken token)
-    {
-        var guild = (await _discordClient.Rest.GetGuildsAsync().ConfigureAwait(false)).First();
-
-        while (!token.IsCancellationRequested)
-        {
-            try
-            {
-                _logger.LogDebug($"Cleaning up Vanity UIDs");
-                await _botServices.LogToChannel("Cleaning up Vanity UIDs").ConfigureAwait(false);
-                _logger.LogDebug("Getting rest guild {guildName}", guild.Name);
-                var restGuild = await _discordClient.Rest.GetGuildAsync(guild.Id).ConfigureAwait(false);
-
-                Dictionary<ulong, string> allowedRoleIds = _configurationService.GetValueOrDefault(nameof(ServicesConfiguration.VanityRoles), new Dictionary<ulong, string>());
-                _logger.LogDebug($"Allowed role ids: {string.Join(", ", allowedRoleIds)}");
-
-                if (allowedRoleIds.Any())
-                {
-                    using var db = await _dbContextFactory.CreateDbContextAsync().ConfigureAwait(false);
-
-                    var aliasedUsers = await db.LodeStoneAuth.Include("User")
-                        .Where(c => c.User != null && !string.IsNullOrEmpty(c.User.Alias)).ToListAsync().ConfigureAwait(false);
-
-                    foreach (var lodestoneAuth in aliasedUsers)
-                    {
-                        await CheckVanityForUser(restGuild, allowedRoleIds, db, lodestoneAuth, token).ConfigureAwait(false);
-
-                        await Task.Delay(1000, token).ConfigureAwait(false);
-                    }
-                }
-                else
-                {
-                    _logger.LogDebug("No roles for command defined, no cleanup performed");
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Something failed during checking vanity user uids");
-            }
-
-            _logger.LogDebug("Vanity UID cleanup complete");
-            await Task.Delay(TimeSpan.FromHours(12), token).ConfigureAwait(false);
-        }
-    }
-
-    private async Task CheckVanityForUser(RestGuild restGuild, Dictionary<ulong, string> allowedRoleIds, SpheneDbContext db, LodeStoneAuth lodestoneAuth, CancellationToken token)
-    {
-        var discordUser = await restGuild.GetUserAsync(lodestoneAuth.DiscordId).ConfigureAwait(false);
-        _logger.LogDebug($"Checking User: {lodestoneAuth.DiscordId}, {lodestoneAuth.User.UID} ({lodestoneAuth.User.Alias}), User in Roles: {string.Join(", ", discordUser?.RoleIds ?? new List<ulong>())}");
-
-        if (discordUser == null || !discordUser.RoleIds.Any(u => allowedRoleIds.Keys.Contains(u)))
-        {
-            _logger.LogDebug($"User {lodestoneAuth.User.UID} not in allowed roles, deleting alias");
-            await _botServices.LogToChannel($"VANITY UID REMOVAL: <@{lodestoneAuth.DiscordId}> - UID: {lodestoneAuth.User.UID}, Vanity: {lodestoneAuth.User.Alias}").ConfigureAwait(false);
-            lodestoneAuth.User.Alias = null;
-            var secondaryUsers = await db.Auth.Include(u => u.User).Where(u => u.PrimaryUserUID == lodestoneAuth.User.UID).ToListAsync().ConfigureAwait(false);
-            foreach (var secondaryUser in secondaryUsers)
-            {
-                _logger.LogDebug($"Secondary User {secondaryUser.User.UID} not in allowed roles, deleting alias");
-
-                secondaryUser.User.Alias = null;
-                db.Update(secondaryUser.User);
-            }
-            db.Update(lodestoneAuth.User);
-            await db.SaveChangesAsync(token).ConfigureAwait(false);
-        }
     }
 
     private async Task UpdateStatusAsync(CancellationToken token)

@@ -101,6 +101,7 @@ public class Startup
             services.AddHostedService<MainFileCleanupService>();
             services.AddHostedService<R2BackfillHostedService>();
             services.AddHostedService<R2CleanupService>();
+            services.AddHostedService<CommunityMediaGcHostedService>();
             services.AddSingleton<IConfigurationService<StaticFilesServerConfiguration>, SpheneConfigurationServiceServer<StaticFilesServerConfiguration>>();
             services.AddSingleton<MainServerShardRegistrationService>();
             services.AddHostedService(s => s.GetRequiredService<MainServerShardRegistrationService>());

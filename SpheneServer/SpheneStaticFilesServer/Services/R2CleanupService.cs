@@ -89,9 +89,22 @@ public sealed class R2CleanupService : BackgroundService
             .Select(g => new { Hash = g.Key, LastDownload = g.Max(d => d.DownloadedAt) })
             .ToDictionaryAsync(d => d.Hash, d => d.LastDownload, StringComparer.OrdinalIgnoreCase, ct).ConfigureAwait(false);
 
+        // Media hashes are reference-managed (CommunityMediaGcHostedService), never
+        // age-managed: media downloads do not record into ModDownloadHistory, so a
+        // still-referenced object would hit the retention cutoff and 404 after purge.
+        var mediaHashes = new HashSet<string>(
+            await dbContext.CommunityMedia.Select(m => m.Hash).ToListAsync(ct).ConfigureAwait(false),
+            StringComparer.OrdinalIgnoreCase);
+
         var filesToDelete = new List<(string Hash, long Size)>(allUploadedFiles.Count);
+        var mediaSkipped = 0;
         foreach (var file in allUploadedFiles)
         {
+            if (mediaHashes.Contains(file.Hash))
+            {
+                mediaSkipped++;
+                continue;
+            }
             if (lastDownloadByHash.TryGetValue(file.Hash, out var lastDownload))
             {
                 if (lastDownload < cutoff)
@@ -103,6 +116,11 @@ public sealed class R2CleanupService : BackgroundService
             {
                 filesToDelete.Add((file.Hash, file.Size));
             }
+        }
+
+        if (mediaSkipped > 0)
+        {
+            _logger.LogDebug("R2 cleanup: skipped {mediaCount} community-media files (reference-managed)", mediaSkipped);
         }
 
         if (filesToDelete.Count == 0)

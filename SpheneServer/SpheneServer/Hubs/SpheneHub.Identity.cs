@@ -70,6 +70,10 @@ public partial class SpheneHub
 
         Context.Items[OnboardingFilter.OnboardedItemKey] = true;
 
+        await _onlineSyncedPairCacheService.InitPlayer(UserUID).ConfigureAwait(false);
+        await UpdateUserOnRedis().ConfigureAwait(false);
+        await SendOnlineToAllPairedUsers().ConfigureAwait(false);
+
         _logger.LogCall(SpheneHubLogger.Args("Alias set", normalized));
         return SetAliasResult.Success;
     }

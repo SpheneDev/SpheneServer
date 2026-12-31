@@ -279,6 +279,26 @@ public partial class SpheneHub
             _redis.Database.SortedSetAddAsync(OnlinePresence.OnlineUidsKey, UserUID, expiry, StackExchange.Redis.CommandFlags.FireAndForget)).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Whether the caller completed identity setup (alias set). The result is cached on the
+    /// connection items so presence checks share the OnboardingFilter lookup; UserSetAlias
+    /// overwrites the cached value once the alias is committed.
+    /// </summary>
+    private async Task<bool> IsOnboardedAsync()
+    {
+        if (Context.Items.TryGetValue(OnboardingFilter.OnboardedItemKey, out var cached) && cached is bool cachedValue)
+        {
+            return cachedValue;
+        }
+
+        var onboarded = await DbContext.Users.AsNoTracking()
+            .Where(u => u.UID == UserUID)
+            .Select(u => !string.IsNullOrEmpty(u.Alias))
+            .SingleOrDefaultAsync().ConfigureAwait(false);
+        Context.Items[OnboardingFilter.OnboardedItemKey] = onboarded;
+        return onboarded;
+    }
+
     private async Task UserGroupLeave(GroupPair groupUserPair, Dictionary<string, string> onlineUsers, Dictionary<string, UserInfo> allUserPairs, string? uid = null)
     {
         uid ??= UserUID;

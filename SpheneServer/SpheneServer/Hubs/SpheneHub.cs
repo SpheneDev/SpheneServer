@@ -221,7 +221,10 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
     [Authorize(Policy = "Authenticated")]
     public async Task<bool> CheckClientHealth()
     {
-        await UpdateUserOnRedis().ConfigureAwait(false);
+        if (await IsOnboardedAsync().ConfigureAwait(false))
+        {
+            await UpdateUserOnRedis().ConfigureAwait(false);
+        }
 
         return true;
     }
@@ -257,6 +260,8 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
 
         _userClientVersions[UserUID] = clientVersion.ToString();
 
+        var onboarded = await IsOnboardedAsync().ConfigureAwait(false);
+
         if (_userConnections.TryGetValue(UserUID, out var oldId))
         {
             _logger.LogCallWarning(SpheneHubLogger.Args(_contextAccessor.GetIpAddress(), "UpdatingId", oldId, Context.ConnectionId));
@@ -266,26 +271,37 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
         {
             _SpheneMetrics.IncGaugeWithLabels(MetricsAPI.GaugeConnections, labels: Continent);
 
-            try
+            if (onboarded)
             {
-                _logger.LogInfo("connected from {ip} (conn={connId}, ident={ident})", _contextAccessor.GetIpAddress(), Context.ConnectionId, UserCharaIdent);
-                await _onlineSyncedPairCacheService.InitPlayer(UserUID).ConfigureAwait(false);
-                await UpdateUserOnRedis().ConfigureAwait(false);
-                _userConnections[UserUID] = Context.ConnectionId;
-                await SendOnlineToAllPairedUsers().ConfigureAwait(false);
+                try
+                {
+                    _logger.LogInfo("connected from {ip} (conn={connId}, ident={ident})", _contextAccessor.GetIpAddress(), Context.ConnectionId, UserCharaIdent);
+                    await _onlineSyncedPairCacheService.InitPlayer(UserUID).ConfigureAwait(false);
+                    await UpdateUserOnRedis().ConfigureAwait(false);
+                    _userConnections[UserUID] = Context.ConnectionId;
+                    await SendOnlineToAllPairedUsers().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    TryRemoveConnectionRegistration(UserUID, Context.ConnectionId);
+                    _logger.LogWarning(ex, "connect post-setup failed (conn={connId})", Context.ConnectionId);
+                }
             }
-            catch (Exception ex)
+            else
             {
-                TryRemoveConnectionRegistration(UserUID, Context.ConnectionId);
-                _logger.LogWarning(ex, "connect post-setup failed (conn={connId})", Context.ConnectionId);
+                _userConnections[UserUID] = Context.ConnectionId;
+                _logger.LogInfo("connected from {ip} (conn={connId}) - identity setup pending, presence suppressed", _contextAccessor.GetIpAddress(), Context.ConnectionId);
             }
         }
 
-        await CheckPendingFileTransfersAsync().ConfigureAwait(false);
+        if (onboarded)
+        {
+            await CheckPendingFileTransfersAsync().ConfigureAwait(false);
 
-        // Resend the current mutual visibility state for all pairs involving this user so a
-        // reconnecting client does not get stuck assuming a stale state from before the disconnect.
-        await SendCurrentMutualVisibilityToUserAsync(UserUID).ConfigureAwait(false);
+            // Resend the current mutual visibility state for all pairs involving this user so a
+            // reconnecting client does not get stuck assuming a stale state from before the disconnect.
+            await SendCurrentMutualVisibilityToUserAsync(UserUID).ConfigureAwait(false);
+        }
 
         await base.OnConnectedAsync().ConfigureAwait(false);
     }
@@ -357,11 +373,16 @@ public partial class SpheneHub : Hub<ISpheneHub>, ISpheneHub
             // presence now belongs to the new connection, so skip the offline announce.
             if (!_userConnections.ContainsKey(UserUID))
             {
+                var onboarded = await IsOnboardedAsync().ConfigureAwait(false);
+
                 await RemoveUserFromRedis().ConfigureAwait(false);
 
                 _spheneCensus.ClearStatistics(UserUID);
 
-                await SendOfflineToAllPairedUsers().ConfigureAwait(false);
+                if (onboarded)
+                {
+                    await SendOfflineToAllPairedUsers().ConfigureAwait(false);
+                }
 
                 await RemoveUserFromAreaBoundSyncshellsOnOfflineAsync(UserUID).ConfigureAwait(false);
 

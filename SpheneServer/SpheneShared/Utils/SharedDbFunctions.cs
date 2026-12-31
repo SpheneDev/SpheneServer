@@ -61,8 +61,48 @@ public static class SharedDbFunctions
 
         var auth = dbContext.Auth.Single(a => a.UserUID == user.UID);
 
-        var userFiles = dbContext.Files.Where(f => f.Uploaded && f.Uploader.UID == user.UID).ToList();
-        dbContext.Files.RemoveRange(userFiles);
+        // file_caches + community_media are hash-keyed shared tables: identical bytes
+        // from different users collapse into ONE row keyed by content hash, with
+        // UploaderUID recording the first uploader only. Deleting them here would
+        // break every other user still referencing the same hash. Their lifecycle is
+        // owned by the retention sweepers and the media reference GC instead.
+
+        // Personal content without a Users foreign key - blogs, galleries and the media
+        // bindings must go with the account; views/likes are removed explicitly so the
+        // purge does not depend on database-level cascade emulation.
+        var userBlogPosts = await dbContext.UserProfileBlogPosts.Where(b => b.UserUID == user.UID).ToListAsync().ConfigureAwait(false);
+        var userPostIds = userBlogPosts.Select(b => b.Id).ToList();
+        var userBlogViews = await dbContext.UserProfileBlogPostViews.Where(v => v.ViewerUID == user.UID || userPostIds.Contains(v.PostId)).ToListAsync().ConfigureAwait(false);
+        dbContext.UserProfileBlogPostViews.RemoveRange(userBlogViews);
+        dbContext.UserProfileBlogPosts.RemoveRange(userBlogPosts);
+        var userGalleryImages = await dbContext.UserProfileGalleryImages.Where(g => g.UserUID == user.UID).ToListAsync().ConfigureAwait(false);
+        var userImageIds = userGalleryImages.Select(g => g.Id).ToList();
+        var userGalleryLikes = await dbContext.UserProfileGalleryImageLikes.Where(l => l.LikerUID == user.UID || userImageIds.Contains(l.ImageId)).ToListAsync().ConfigureAwait(false);
+        dbContext.UserProfileGalleryImageLikes.RemoveRange(userGalleryLikes);
+        dbContext.UserProfileGalleryImages.RemoveRange(userGalleryImages);
+        var userGalleryAlbums = await dbContext.UserProfileGalleryAlbums.Where(a => a.UserUID == user.UID).ToListAsync().ConfigureAwait(false);
+        dbContext.UserProfileGalleryAlbums.RemoveRange(userGalleryAlbums);
+
+        // Personal relation/state rows - blocks, favorites, permission queries and pending
+        // transfers are meaningless once either side is gone.
+        var userBlocks = await dbContext.UserBlocks.Where(b => b.UserUID == user.UID || b.BlockedUserUID == user.UID).ToListAsync().ConfigureAwait(false);
+        dbContext.UserBlocks.RemoveRange(userBlocks);
+        var userFavorites = await dbContext.SyncshellFavorites.Where(f => f.UserUID == user.UID).ToListAsync().ConfigureAwait(false);
+        dbContext.SyncshellFavorites.RemoveRange(userFavorites);
+        var userTransfers = await dbContext.PendingFileTransfers.Where(t => t.SenderUID == user.UID || t.RecipientUID == user.UID).ToListAsync().ConfigureAwait(false);
+        dbContext.PendingFileTransfers.RemoveRange(userTransfers);
+        var userStaffRoles = await dbContext.SyncshellCommunityStaffAssignments.Where(a => a.UserUID == user.UID).ToListAsync().ConfigureAwait(false);
+        dbContext.SyncshellCommunityStaffAssignments.RemoveRange(userStaffRoles);
+        var actorNotifications = await dbContext.UserNotifications.Where(n => n.ActorUID == user.UID).ToListAsync().ConfigureAwait(false);
+        dbContext.UserNotifications.RemoveRange(actorNotifications);
+
+        // Chat messages + their ciphers (cascade via message) and share/download history.
+        var userMessages = await dbContext.ChatMessages.Where(m => m.SenderUID == user.UID || m.RecipientUID == user.UID).ToListAsync().ConfigureAwait(false);
+        dbContext.ChatMessages.RemoveRange(userMessages);
+        var userModDownloads = await dbContext.ModDownloadHistory.Where(h => h.UserUID == user.UID).ToListAsync().ConfigureAwait(false);
+        dbContext.ModDownloadHistory.RemoveRange(userModDownloads);
+        var userModShares = await dbContext.ModShareHistory.Where(h => h.SenderUID == user.UID || h.RecipientUID == user.UID).ToListAsync().ConfigureAwait(false);
+        dbContext.ModShareHistory.RemoveRange(userModShares);
 
         var ownPairData = dbContext.ClientPairs.Where(u => u.User.UID == user.UID).ToList();
         dbContext.ClientPairs.RemoveRange(ownPairData);

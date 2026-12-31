@@ -50,7 +50,7 @@ public class MainFileCleanupService : IHostedService
     }
 
     private async Task<List<FileInfo>> CleanUpFilesBeyondSizeLimit(List<FileInfo> files, double sizeLimit, bool deleteFromDb,
-        bool verifyAgainstR2, SpheneDbContext dbContext, CancellationToken ct)
+        bool verifyAgainstR2, SpheneDbContext dbContext, CancellationToken ct, HashSet<string> mediaHashes)
     {
         if (sizeLimit <= 0)
         {
@@ -69,6 +69,11 @@ public class MainFileCleanupService : IHostedService
             {
                 var oldestFile = allLocalFiles[0];
                 allLocalFiles.RemoveAt(0);
+                // community media is reference-managed by the media GC - never evicted by size pressure
+                if (mediaHashes.Contains(oldestFile.Name.ToUpperInvariant()))
+                {
+                    continue;
+                }
                 // row is kept with R2 as the durability layer: only evict the last
                 // local copy once the remote object is verified to exist
                 if (verifyAgainstR2
@@ -121,7 +126,7 @@ public class MainFileCleanupService : IHostedService
     }
 
     private async Task<List<FileInfo>> CleanUpOutdatedFiles(string dir, List<FileInfo> allFilesInDir, int unusedRetention, int forcedDeletionAfterHours,
-        bool deleteFromDb, bool retainDbEntries, SpheneDbContext dbContext, CancellationToken ct)
+        bool deleteFromDb, bool retainDbEntries, SpheneDbContext dbContext, CancellationToken ct, HashSet<string> mediaHashes)
     {
         try
         {
@@ -139,11 +144,11 @@ public class MainFileCleanupService : IHostedService
 
             if (!deleteFromDb)
             {
-                removedFileHashes = CleanupViaFiles(allFilesInDir, forcedDeletionAfterHours, prevTime, prevTimeForcedDeletion, ct);
+                removedFileHashes = CleanupViaFiles(allFilesInDir, forcedDeletionAfterHours, prevTime, prevTimeForcedDeletion, ct, mediaHashes);
             }
             else
             {
-                removedFileHashes = await CleanupViaDb(dir, forcedDeletionAfterHours, retainDbEntries, dbContext, prevTime, prevTimeForcedDeletion, allDbFiles, ct).ConfigureAwait(false);
+                removedFileHashes = await CleanupViaDb(dir, forcedDeletionAfterHours, retainDbEntries, dbContext, prevTime, prevTimeForcedDeletion, allDbFiles, ct, mediaHashes).ConfigureAwait(false);
             }
 
             // clean up files that are on disk but not in DB anymore
@@ -178,6 +183,10 @@ public class MainFileCleanupService : IHostedService
             var coldStorageDir = _configuration.GetValue<string>(nameof(StaticFilesServerConfiguration.ColdStorageDirectory));
             using var dbContext = await _dbContextFactory.CreateDbContextAsync().ConfigureAwait(false);
 
+            var mediaHashes = new HashSet<string>(
+                await dbContext.CommunityMedia.Select(m => m.Hash).ToListAsync(ct).ConfigureAwait(false),
+                StringComparer.Ordinal);
+
             _logger.LogDebug("Running File Cleanup Task");
 
             try
@@ -198,12 +207,12 @@ public class MainFileCleanupService : IHostedService
                 _logger.LogDebug("File Cleanup Task cleaning up outdated hot storage files");
                 var remainingHotFiles = await CleanUpOutdatedFiles(hotStorageDir, allFilesInHotStorage, unusedRetention, forcedDeletionAfterHours,
                     deleteFromDb: !useColdStorage, retainDbEntries: retainDbEntries, dbContext: dbContext,
-                    ct: linkedToken).ConfigureAwait(false);
+                    ct: linkedToken, mediaHashes: mediaHashes).ConfigureAwait(false);
 
                 _logger.LogDebug("File Cleanup Task cleaning up hot storage file beyond size limit");
                 var finalRemainingHotFiles = await CleanUpFilesBeyondSizeLimit(remainingHotFiles, sizeLimit,
                     deleteFromDb: !useColdStorage && !retainDbEntries, verifyAgainstR2: retainDbEntries && !useColdStorage, dbContext: dbContext,
-                    ct: linkedToken).ConfigureAwait(false);
+                    ct: linkedToken, mediaHashes: mediaHashes).ConfigureAwait(false);
 
                 if (useColdStorage)
                 {
@@ -218,11 +227,11 @@ public class MainFileCleanupService : IHostedService
                     _logger.LogDebug("File Cleanup Task cleaning up outdated cold storage files");
                     var remainingColdFiles = await CleanUpOutdatedFiles(coldStorageDir, allFilesInColdStorageDir, coldStorageRetention, forcedDeletionAfterHours: -1,
                         deleteFromDb: true, retainDbEntries: retainDbEntries, dbContext: dbContext,
-                        ct: linkedToken).ConfigureAwait(false);
+                        ct: linkedToken, mediaHashes: mediaHashes).ConfigureAwait(false);
                     _logger.LogDebug("File Cleanup Task cleaning up cold storage file beyond size limit");
                     var finalRemainingColdFiles = await CleanUpFilesBeyondSizeLimit(remainingColdFiles, coldStorageSize,
                         deleteFromDb: !retainDbEntries, verifyAgainstR2: retainDbEntries, dbContext: dbContext,
-                        ct: linkedToken).ConfigureAwait(false);
+                        ct: linkedToken, mediaHashes: mediaHashes).ConfigureAwait(false);
                 }
             }
             catch (Exception e)
@@ -261,13 +270,20 @@ public class MainFileCleanupService : IHostedService
         }
     }
     private async Task<List<string>> CleanupViaDb(string dir, int forcedDeletionAfterHours, bool retainDbEntries,
-        SpheneDbContext dbContext, DateTime lastAccessCutoffTime, DateTime forcedDeletionCutoffTime, List<FileCache> allDbFiles, CancellationToken ct)
+        SpheneDbContext dbContext, DateTime lastAccessCutoffTime, DateTime forcedDeletionCutoffTime, List<FileCache> allDbFiles, CancellationToken ct,
+        HashSet<string> mediaHashes)
     {
         int fileCounter = 0;
         int skippedUnverifiedR2 = 0;
         List<string> removedFileHashes = new();
         foreach (var fileCache in allDbFiles.Where(f => f.Uploaded))
         {
+            // community media is reference-managed by the media GC - never age-deleted here
+            if (mediaHashes.Contains(fileCache.Hash))
+            {
+                continue;
+            }
+
             bool deleteCurrentFile = false;
             var file = FilePathUtil.GetFileInfoForHash(dir, fileCache.Hash);
             if (file == null)
@@ -349,12 +365,17 @@ public class MainFileCleanupService : IHostedService
     }
 
     private List<string> CleanupViaFiles(List<FileInfo> allFilesInDir, int forcedDeletionAfterHours,
-        DateTime lastAccessCutoffTime, DateTime forcedDeletionCutoffTime, CancellationToken ct)
+        DateTime lastAccessCutoffTime, DateTime forcedDeletionCutoffTime, CancellationToken ct, HashSet<string> mediaHashes)
     {
         List<string> removedFileHashes = new List<string>();
 
         foreach (var file in allFilesInDir)
         {
+            // community media is reference-managed by the media GC - never age-deleted here
+            if (mediaHashes.Contains(file.Name.ToUpperInvariant()))
+            {
+                continue;
+            }
             bool deleteCurrentFile = false;
             if (file != null && file.LastAccessTime < lastAccessCutoffTime)
             {
