@@ -1,3 +1,4 @@
+#nullable enable
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -132,21 +133,23 @@ public class CommunityMediaController : ControllerBase
         await System.IO.File.WriteAllBytesAsync(path, bytes, requestAborted)
             .ConfigureAwait(false);
 
-        var uploaderUid = HttpContext.User.Claims
-            .FirstOrDefault(f => string.Equals(f.Type, SpheneClaimTypes.Uid, StringComparison.Ordinal))
-            ?.Value;
+        var uploaderUid = await ResolveUploaderUidAsync(dbContext, requestAborted)
+            .ConfigureAwait(false);
         if (existing == null)
         {
             existing = new FileCache { Hash = hash };
             await dbContext.Files.AddAsync(existing).ConfigureAwait(false);
         }
         existing.UploadDate = DateTime.UtcNow;
-        existing.UploaderUID = uploaderUid;
+        if (uploaderUid != null)
+        {
+            existing.UploaderUID = uploaderUid;
+        }
         existing.Size = bytes.Length;
         existing.RawSize = bytes.Length;
         existing.Uploaded = true;
 
-        if (!string.IsNullOrWhiteSpace(contentType))
+        if (!string.IsNullOrWhiteSpace(contentType) && uploaderUid != null)
         {
             var media = await dbContext.CommunityMedia
                 .SingleOrDefaultAsync(m => m.Hash == hash, requestAborted).ConfigureAwait(false);
@@ -191,5 +194,29 @@ public class CommunityMediaController : ControllerBase
         }
         _logger.LogDebug("{user}|{file}: Community media stored", uploaderUid, hash);
         return Ok();
+    }
+
+    /// <summary>
+    /// The uid claim of a real user, or null when the caller is a service token.
+    /// Server-to-server tokens carry the shard name in the uid claim, not a user
+    /// that exists in `users` - stamping it violates the uploader FK on
+    /// file_caches/community_media. Internal uploads leave the uploader unset;
+    /// the main server's record step writes the community_media row with the
+    /// real owner uid.
+    /// </summary>
+    private async Task<string?> ResolveUploaderUidAsync(
+        SpheneDbContext dbContext, CancellationToken requestAborted)
+    {
+        var claimUid = HttpContext.User.Claims
+            .FirstOrDefault(f => string.Equals(f.Type, SpheneClaimTypes.Uid, StringComparison.Ordinal))
+            ?.Value;
+        if (claimUid == null)
+        {
+            return null;
+        }
+
+        var exists = await dbContext.Users.AsNoTracking()
+            .AnyAsync(u => u.UID == claimUid, requestAborted).ConfigureAwait(false);
+        return exists ? claimUid : null;
     }
 }

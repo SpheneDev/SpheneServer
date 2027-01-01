@@ -1551,7 +1551,33 @@ public partial class SpheneHub
         _logger.LogCall(SpheneHubLogger.Args(dto, "Success"));
     }
 
+    /// <summary>
+    /// Striped locks serializing joins per group. Concurrent joins - two users
+    /// entering the same area-bound territory at once, or a client retrying -
+    /// race on the reciprocal permission inserts (pair A's commit is visible to
+    /// pair B's member snapshot while both still write their (a,b)/(b,a) rows)
+    /// and on the member-count checks; the second transaction loses with a
+    /// duplicate-key violation on user_permission_sets.
+    /// </summary>
+    private static readonly SemaphoreSlim[] _groupJoinLocks =
+        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
     private async Task JoinUserToGroup(string userUID, Group group, GroupUserPreferredPermissions preferredPermissions)
+    {
+        var joinLock = _groupJoinLocks[(int)((uint)group.GID
+            .GetHashCode(StringComparison.Ordinal) % (uint)_groupJoinLocks.Length)];
+        await joinLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await JoinUserToGroupCore(userUID, group, preferredPermissions).ConfigureAwait(false);
+        }
+        finally
+        {
+            joinLock.Release();
+        }
+    }
+
+    private async Task JoinUserToGroupCore(string userUID, Group group, GroupUserPreferredPermissions preferredPermissions)
     {
         // Check if user is already in the group
         var existingPair = await DbContext.GroupPairs.AsNoTracking()

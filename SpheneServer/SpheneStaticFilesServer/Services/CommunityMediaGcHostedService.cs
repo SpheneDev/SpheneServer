@@ -1,6 +1,6 @@
+#nullable enable
 using Microsoft.EntityFrameworkCore;
 using SpheneShared.Data;
-using SpheneShared.Models;
 using SpheneShared.Services;
 using SpheneShared.Utils;
 using SpheneShared.Utils.Configuration;
@@ -98,7 +98,7 @@ public sealed class CommunityMediaGcHostedService : IHostedService
         }
     }
 
-    private async Task RunSweepAsync(string hotStorageDir, string coldStorageDir, CancellationToken ct)
+    private async Task RunSweepAsync(string hotStorageDir, string? coldStorageDir, CancellationToken ct)
     {
         await using var dbContext = await _dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
 
@@ -115,17 +115,16 @@ public sealed class CommunityMediaGcHostedService : IHostedService
             {
                 if (row.RefCount != refCount)
                 {
-                    row.RefCount = refCount;
+                    await dbContext.CommunityMedia
+                        .Where(m => m.Hash == row.Hash)
+                        .ExecuteUpdateAsync(s => s.SetProperty(m => m.RefCount, refCount), ct)
+                        .ConfigureAwait(false);
                     refCountFixed++;
                 }
                 continue;
             }
 
             orphans++;
-            dbContext.CommunityMedia.Remove(row);
-            var fileCache = new FileCache { Hash = row.Hash };
-            dbContext.Entry(fileCache).State = EntityState.Deleted;
-
             DeleteLocalCopy(FilePathUtil.GetFilePath(hotStorageDir, row.Hash));
             if (coldStorageDir != null)
             {
@@ -137,9 +136,19 @@ public sealed class CommunityMediaGcHostedService : IHostedService
             {
                 _logger.LogWarning("R2 delete for orphaned media {hash} failed; object may linger in the bucket", row.Hash);
             }
+
+            // ExecuteDelete is idempotent - a hash whose upload never landed has no
+            // file_caches row, and a parallel writer may have removed either row
+            // since the sweep loaded it. 0 rows affected is the expected outcome
+            // there, not an error - tracked deletes would abort the whole sweep.
+            await dbContext.CommunityMedia
+                .Where(m => m.Hash == row.Hash)
+                .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+            await dbContext.Files
+                .Where(f => f.Hash == row.Hash)
+                .ExecuteDeleteAsync(ct).ConfigureAwait(false);
         }
 
-        await dbContext.SaveChangesAsync(ct).ConfigureAwait(false);
         _logger.LogInformation("Community media GC sweep done. rows={rows}, live={live}, orphansDeleted={orphans}, refCountFixed={refCountFixed}",
             rows.Count, liveCounts.Count, orphans, refCountFixed);
     }

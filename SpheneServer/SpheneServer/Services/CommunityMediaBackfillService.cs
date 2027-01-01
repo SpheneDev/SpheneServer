@@ -79,7 +79,14 @@ public sealed class CommunityMediaBackfillService : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Media backfill sweep failed - retrying after backoff");
-                await Task.Delay(ErrorBackoff, stoppingToken).ConfigureAwait(false);
+                try
+                {
+                    await Task.Delay(ErrorBackoff, stoppingToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
             }
         }
     }
@@ -95,10 +102,21 @@ public sealed class CommunityMediaBackfillService : BackgroundService
             .OrderBy(g => g.Id).Take(BatchSize).ToListAsync(token).ConfigureAwait(false);
         foreach (var g in gallery)
         {
-            var hash = await MigrateOneAsync(uploadBase, g.ImageBase64!, token).ConfigureAwait(false);
+            // Poison check first - clearing a payload that can never migrate must
+            // not depend on an uploader being resolvable.
+            if (!TryDecodeMedia(g.ImageBase64, out var galleryBytes))
+            {
+                g.ImageBase64 = null;
+                migrated++;
+                continue;
+            }
+            var uploader = await ResolveMediaUploaderAsync(ctx, g.UploadedByUid, g.GroupGID, token)
+                .ConfigureAwait(false);
+            if (uploader == null) continue;
+            var hash = await MigrateOneAsync(uploadBase, galleryBytes, token).ConfigureAwait(false);
             if (hash == null) continue;
             g.ImageMediaHash = hash;
-            await RecordAsync(ctx, hash, g.UploadedByUid, g.ContentType, g.Size, token).ConfigureAwait(false);
+            await RecordAsync(ctx, hash, uploader, g.ContentType, g.Size, token).ConfigureAwait(false);
             migrated++;
         }
 
@@ -107,10 +125,19 @@ public sealed class CommunityMediaBackfillService : BackgroundService
             .OrderBy(e => e.Id).Take(BatchSize).ToListAsync(token).ConfigureAwait(false);
         foreach (var e in events)
         {
-            var hash = await MigrateOneAsync(uploadBase, e.ImageBase64!, token).ConfigureAwait(false);
+            if (!TryDecodeMedia(e.ImageBase64, out var eventBytes))
+            {
+                e.ImageBase64 = null;
+                migrated++;
+                continue;
+            }
+            var uploader = await ResolveMediaUploaderAsync(ctx, null, e.GroupGID, token)
+                .ConfigureAwait(false);
+            if (uploader == null) continue;
+            var hash = await MigrateOneAsync(uploadBase, eventBytes, token).ConfigureAwait(false);
             if (hash == null) continue;
             e.ImageMediaHash = hash;
-            await RecordAsync(ctx, hash, null, null, null, token).ConfigureAwait(false);
+            await RecordAsync(ctx, hash, uploader, null, null, token).ConfigureAwait(false);
             migrated++;
         }
 
@@ -120,28 +147,60 @@ public sealed class CommunityMediaBackfillService : BackgroundService
             .OrderBy(w => w.GroupGID).Take(BatchSize).ToListAsync(token).ConfigureAwait(false);
         foreach (var w in welcome)
         {
+            var uploader = (string?)null;
+            var uploaderResolved = false;
             if (w.WelcomeImageBase64 != null && w.WelcomeMediaHash == null)
             {
-                var hash = await MigrateOneAsync(uploadBase, w.WelcomeImageBase64, token)
-                    .ConfigureAwait(false);
-                if (hash != null)
+                if (!TryDecodeMedia(w.WelcomeImageBase64, out var welcomeBytes))
                 {
-                    w.WelcomeMediaHash = hash;
-                    await RecordAsync(ctx, hash, null, w.ImageContentType, w.ImageSize, token)
-                        .ConfigureAwait(false);
+                    w.WelcomeImageBase64 = null;
                     migrated++;
+                }
+                else
+                {
+                    uploader = await ResolveMediaUploaderAsync(ctx, null, w.GroupGID, token)
+                        .ConfigureAwait(false);
+                    uploaderResolved = true;
+                    if (uploader != null)
+                    {
+                        var hash = await MigrateOneAsync(uploadBase, welcomeBytes, token)
+                            .ConfigureAwait(false);
+                        if (hash != null)
+                        {
+                            w.WelcomeMediaHash = hash;
+                            await RecordAsync(ctx, hash, uploader, w.ImageContentType, w.ImageSize, token)
+                                .ConfigureAwait(false);
+                            migrated++;
+                        }
+                    }
                 }
             }
             if (w.AvatarImageBase64 != null && w.AvatarMediaHash == null)
             {
-                var hash = await MigrateOneAsync(uploadBase, w.AvatarImageBase64, token)
-                    .ConfigureAwait(false);
-                if (hash != null)
+                if (!TryDecodeMedia(w.AvatarImageBase64, out var avatarBytes))
                 {
-                    w.AvatarMediaHash = hash;
-                    await RecordAsync(ctx, hash, null, w.AvatarContentType, w.AvatarSize, token)
-                        .ConfigureAwait(false);
+                    w.AvatarImageBase64 = null;
                     migrated++;
+                }
+                else
+                {
+                    if (!uploaderResolved)
+                    {
+                        uploader = await ResolveMediaUploaderAsync(ctx, null, w.GroupGID, token)
+                            .ConfigureAwait(false);
+                    }
+                    if (uploader != null)
+                    {
+                        var hash = await MigrateOneAsync(uploadBase, avatarBytes, token)
+                            .ConfigureAwait(false);
+                        if (hash != null)
+                        {
+                            w.AvatarMediaHash = hash;
+                            await RecordAsync(ctx, hash, uploader, w.AvatarContentType, w.AvatarSize, token)
+                                .ConfigureAwait(false);
+                            migrated++;
+                        }
+                    }
                 }
             }
         }
@@ -157,12 +216,27 @@ public sealed class CommunityMediaBackfillService : BackgroundService
             .OrderBy(p => p.UserUID).Take(BatchSize).ToListAsync(token).ConfigureAwait(false);
         foreach (var p in profiles)
         {
-            var hash = await MigrateOneAsync(uploadBase, p.Base64ProfileImage!, token)
+            if (!TryDecodeMedia(p.Base64ProfileImage, out var profileBytes))
+            {
+                // Undecodable payload can never migrate - drop it plus any stale
+                // advertisement so viewers stop 404ing and the row leaves the selection.
+                p.Base64ProfileImage = null;
+                if (p.ProfileImageMediaHash != null)
+                {
+                    p.ProfileImageMediaHash = null;
+                }
+                migrated++;
+                continue;
+            }
+            var uploader = await ResolveMediaUploaderAsync(ctx, p.UserUID, null, token)
+                .ConfigureAwait(false);
+            if (uploader == null) continue;
+            var hash = await MigrateOneAsync(uploadBase, profileBytes, token)
                 .ConfigureAwait(false);
             if (hash == null)
             {
-                // Undecodable payload with a stale advertisement - clear it so
-                // viewers stop 404ing on bytes that can never arrive.
+                // Upload failure is transient; a stale advertisement still has to go
+                // so viewers stop 404ing on bytes that never arrive.
                 if (p.ProfileImageMediaHash != null)
                 {
                     p.ProfileImageMediaHash = null;
@@ -176,12 +250,12 @@ public sealed class CommunityMediaBackfillService : BackgroundService
             {
                 // The reference was already counted when the hash was stamped -
                 // only recreate the media row when it is missing entirely.
-                await EnsureRecordedAsync(ctx, hash, p.UserUID, "image/png", null, token)
+                await EnsureRecordedAsync(ctx, hash, uploader, "image/png", null, token)
                     .ConfigureAwait(false);
             }
             else
             {
-                await RecordAsync(ctx, hash, p.UserUID, "image/png", null, token)
+                await RecordAsync(ctx, hash, uploader, "image/png", null, token)
                     .ConfigureAwait(false);
             }
             migrated++;
@@ -194,19 +268,31 @@ public sealed class CommunityMediaBackfillService : BackgroundService
         return migrated;
     }
 
-    /// <summary>Decode → hash → upload one payload; null on upload failure (retry next sweep).</summary>
-    private async Task<string?> MigrateOneAsync(string uploadBase, string base64, CancellationToken token)
+    /// <summary>
+    /// Decodes a payload for migration - false on null, empty/whitespace-only or
+    /// malformed base64 and on zero-length decodes (Convert treats "" as valid).
+    /// Those payloads can never migrate, so callers clear the field instead of
+    /// retrying a poison row every sweep.
+    /// </summary>
+    private static bool TryDecodeMedia(string? base64, out byte[] bytes)
     {
-        byte[] bytes;
+        bytes = [];
+        if (string.IsNullOrWhiteSpace(base64)) return false;
         try
         {
             bytes = Convert.FromBase64String(base64);
+            return bytes.Length > 0;
         }
         catch (FormatException)
         {
-            return null;
+            bytes = [];
+            return false;
         }
+    }
 
+    /// <summary>Hash → upload one payload; null on upload failure (retry next sweep).</summary>
+    private async Task<string?> MigrateOneAsync(string uploadBase, byte[] bytes, CancellationToken token)
+    {
         var hash = CommunityMediaService.ComputeMediaHash(bytes);
         using var request = new HttpRequestMessage(HttpMethod.Post, uploadBase + hash)
         {
@@ -223,11 +309,48 @@ public sealed class CommunityMediaBackfillService : BackgroundService
         return hash;
     }
 
-    private static async Task RecordAsync(SpheneDbContext ctx, string hash, string? uploaderUid,
+    /// <summary>
+    /// community_media.uploader_uid is NOT NULL and FK'd to users - resolve an
+    /// uploader that actually exists: the candidate uid, then the group's owner
+    /// (covers group-owned media like welcome pages/events; city shells resolve
+    /// to the system user), then the system user. Null = unrecordable right now;
+    /// the caller skips stamping so the row is retried next sweep.
+    /// </summary>
+    private static async Task<string?> ResolveMediaUploaderAsync(SpheneDbContext ctx,
+        string? candidateUid, string? groupGid, CancellationToken token)
+    {
+        if (candidateUid != null
+            && await ctx.Users.AsNoTracking()
+                .AnyAsync(u => u.UID == candidateUid, token).ConfigureAwait(false))
+        {
+            return candidateUid;
+        }
+
+        if (groupGid != null)
+        {
+            var owner = await ctx.Groups.AsNoTracking()
+                .Where(g => g.GID == groupGid)
+                .Select(g => g.OwnerUID).FirstOrDefaultAsync(token).ConfigureAwait(false);
+            if (owner != null)
+            {
+                return owner;
+            }
+        }
+
+        return await ctx.Users.AsNoTracking()
+            .Where(u => u.UID == PublicCitySyncshellIdentity.SystemUserUID)
+            .Select(u => u.UID).FirstOrDefaultAsync(token).ConfigureAwait(false);
+    }
+
+    private static async Task RecordAsync(SpheneDbContext ctx, string hash, string uploaderUid,
         string? contentType, long? size, CancellationToken token)
     {
-        var existing = await ctx.CommunityMedia
-            .SingleOrDefaultAsync(m => m.Hash == hash, token).ConfigureAwait(false);
+        // Local first: a hash already Add()ed by an earlier section this sweep is
+        // invisible to SingleOrDefaultAsync (it only hits the DB) - a second Add
+        // with the same key would throw an identity conflict and kill the sweep.
+        var existing = ctx.CommunityMedia.Local.FirstOrDefault(m => m.Hash == hash)
+            ?? await ctx.CommunityMedia
+                .SingleOrDefaultAsync(m => m.Hash == hash, token).ConfigureAwait(false);
         if (existing != null)
         {
             existing.RefCount++; // another entity now references this blob
@@ -247,10 +370,11 @@ public sealed class CommunityMediaBackfillService : BackgroundService
     /// <summary>Adds the media row when missing without touching RefCount - used when
     /// the referencing entity was already counted (repair path).</summary>
     private static async Task EnsureRecordedAsync(SpheneDbContext ctx, string hash,
-        string? uploaderUid, string? contentType, long? size, CancellationToken token)
+        string uploaderUid, string? contentType, long? size, CancellationToken token)
     {
-        var exists = await ctx.CommunityMedia
-            .AnyAsync(m => m.Hash == hash, token).ConfigureAwait(false);
+        var exists = ctx.CommunityMedia.Local.Any(m => m.Hash == hash)
+            || await ctx.CommunityMedia
+                .AnyAsync(m => m.Hash == hash, token).ConfigureAwait(false);
         if (exists) return;
         ctx.CommunityMedia.Add(new SpheneShared.Models.CommunityMedia
         {
