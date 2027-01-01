@@ -120,6 +120,25 @@ public partial class SpheneHub
         return online;
     }
 
+    /// <summary>
+    /// Pushes Client_UserUpdateProfile to everyone plausibly caching uid's profile:
+    /// the user themselves plus their online pairs and followers. Receivers mark
+    /// their caches stale and revalidate lazily - no payload rides the push.
+    /// </summary>
+    private async Task PushProfileInvalidationAsync(string uid)
+    {
+        var pairs = await GetAllPairedUnpausedUsers(uid).ConfigureAwait(false);
+        var followers = await DbContext.UserFollows.AsNoTracking()
+            .Where(f => f.TargetUID == uid).Select(f => f.FollowerUID)
+            .ToListAsync().ConfigureAwait(false);
+        var online = await GetOnlineUsers(
+            pairs.Union(followers, StringComparer.Ordinal).ToList()).ConfigureAwait(false);
+        var audience = online.Keys.Append(uid)
+            .Distinct(StringComparer.Ordinal).ToList();
+        await Clients.Users(audience)
+            .Client_UserUpdateProfile(new UserDto(new UserData(uid))).ConfigureAwait(false);
+    }
+
     private async Task<string> GetUserIdent(string uid)
     {
         if (string.IsNullOrEmpty(uid)) return string.Empty;

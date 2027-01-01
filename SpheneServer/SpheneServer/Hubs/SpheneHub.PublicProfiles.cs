@@ -252,6 +252,7 @@ public partial class SpheneHub
             if (existing == null) return true;
             DbContext.UserFollows.Remove(existing);
             await DbContext.SaveChangesAsync().ConfigureAwait(false);
+            await PushFollowCountsChangedAsync(uid).ConfigureAwait(false);
             return true;
         }
 
@@ -273,6 +274,7 @@ public partial class SpheneHub
                 FollowedAtUtc = DateTime.UtcNow,
             }).ConfigureAwait(false);
             await DbContext.SaveChangesAsync().ConfigureAwait(false);
+            await PushFollowCountsChangedAsync(uid).ConfigureAwait(false);
             return true;
         }
         catch (Exception ex) when (ex is DbUpdateException
@@ -283,9 +285,19 @@ public partial class SpheneHub
             var won = await DbContext.UserFollows.AsNoTracking().AnyAsync(
                 f => f.FollowerUID == UserUID && f.TargetUID == uid)
                 .ConfigureAwait(false);
-            if (won) return true;
+            if (won) return true; // the winning request already pushed
             throw;
         }
+    }
+
+    /// <summary>
+    /// A follow edge moved both profiles' counts - invalidate the actor
+    /// (following count) and the target (follower count) so warm caches revalidate.
+    /// </summary>
+    private async Task PushFollowCountsChangedAsync(string targetUid)
+    {
+        await PushProfileInvalidationAsync(UserUID).ConfigureAwait(false);
+        await PushProfileInvalidationAsync(targetUid).ConfigureAwait(false);
     }
 
     [Authorize(Policy = "Identified")]

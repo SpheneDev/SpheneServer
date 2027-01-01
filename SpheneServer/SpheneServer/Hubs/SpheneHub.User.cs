@@ -1538,17 +1538,9 @@ public partial class SpheneHub
 
         await DbContext.SaveChangesAsync().ConfigureAwait(false);
 
-        var allPairedUsers = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
         // Public-profile followers get the same invalidation push -
         // an open public view or warm following feed drops its cache entry on visibility/sharing changes.
-        var followers = await DbContext.UserFollows.AsNoTracking()
-            .Where(f => f.TargetUID == UserUID).Select(f => f.FollowerUID)
-            .ToListAsync().ConfigureAwait(false);
-        var pairs = await GetOnlineUsers(
-            allPairedUsers.Union(followers).ToList()).ConfigureAwait(false);
-
-        await Clients.Users(pairs.Select(p => p.Key)).Client_UserUpdateProfile(new(dto.User)).ConfigureAwait(false);
-        await Clients.Caller.Client_UserUpdateProfile(new(dto.User)).ConfigureAwait(false);
+        await PushProfileInvalidationAsync(UserUID).ConfigureAwait(false);
     }
 
     /// <summary>Patch semantics on the update path: a non-null dto field
