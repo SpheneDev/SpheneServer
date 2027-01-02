@@ -261,6 +261,54 @@ public sealed class CommunityMediaBackfillService : BackgroundService
             migrated++;
         }
 
+        // Profile gallery photos - the hash column ships with the media pipeline,
+        // pre-feature rows carry base64 only. Same stamped-but-unuploaded repair
+        // contract as avatars; the photo owner resolves as uploader.
+        var profilePhotos = await ctx.UserProfileGalleryImages
+            .Where(g => g.ImageBase64 != null)
+            .Where(g => g.ImageMediaHash == null
+                || !ctx.Files.Any(f => f.Hash == g.ImageMediaHash && f.Uploaded))
+            .OrderBy(g => g.Id).Take(BatchSize).ToListAsync(token).ConfigureAwait(false);
+        foreach (var g in profilePhotos)
+        {
+            if (!TryDecodeMedia(g.ImageBase64, out var photoBytes))
+            {
+                g.ImageBase64 = null;
+                if (g.ImageMediaHash != null)
+                {
+                    g.ImageMediaHash = null;
+                }
+                migrated++;
+                continue;
+            }
+            var uploader = await ResolveMediaUploaderAsync(ctx, g.UserUID, null, token)
+                .ConfigureAwait(false);
+            if (uploader == null) continue;
+            var hash = await MigrateOneAsync(uploadBase, photoBytes, token).ConfigureAwait(false);
+            if (hash == null)
+            {
+                if (g.ImageMediaHash != null)
+                {
+                    g.ImageMediaHash = null;
+                    migrated++;
+                }
+                continue;
+            }
+            var hadPhotoStamp = g.ImageMediaHash != null;
+            g.ImageMediaHash = hash;
+            if (hadPhotoStamp)
+            {
+                await EnsureRecordedAsync(ctx, hash, uploader, g.ContentType, g.Size, token)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await RecordAsync(ctx, hash, uploader, g.ContentType, g.Size, token)
+                    .ConfigureAwait(false);
+            }
+            migrated++;
+        }
+
         if (migrated > 0)
         {
             await ctx.SaveChangesAsync(token).ConfigureAwait(false);

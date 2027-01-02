@@ -552,13 +552,15 @@ public partial class SpheneHub
                 .Where(g => g.UserUID == requestedUid)
                 .OrderBy(g => g.SortOrder).ThenByDescending(g => g.CreatedAt)
                 .Select(g => new { g.Id, g.ImageBase64, g.FileName,
-                    g.ContentType, g.Size, g.Caption, g.SortOrder, g.CreatedAt, g.AlbumId })
+                    g.ContentType, g.Size, g.Caption, g.SortOrder, g.CreatedAt, g.AlbumId,
+                    g.ImageMediaHash })
                 .ToListAsync().ConfigureAwait(false);
             var likeData = await GetProfileGalleryLikeData(images.Select(g => g.Id).ToList())
                 .ConfigureAwait(false);
             gallery = images.Select(g => new UserProfileGalleryImageDto(g.Id, g.ImageBase64,
                 g.FileName, g.ContentType, g.Size, g.Caption, g.SortOrder, g.CreatedAt,
-                g.AlbumId, likeData.Counts.GetValueOrDefault(g.Id), likeData.Mine.Contains(g.Id)))
+                g.AlbumId, likeData.Counts.GetValueOrDefault(g.Id), likeData.Mine.Contains(g.Id),
+                g.ImageMediaHash))
                 .ToList();
 
             albums = await DbContext.UserProfileGalleryAlbums
@@ -618,6 +620,18 @@ public partial class SpheneHub
             entity.FileName = dto.FileName;
             entity.ContentType = dto.ContentType;
             entity.Size = dto.Size;
+            // Same stamping gate as the profile avatar: advertise the content
+            // hash only once the bytes actually landed on the file server -
+            // a stamped-but-missing hash 404s for every viewer.
+            var mediaHash = CommunityMediaService.ComputeMediaHash(dto.ImageBase64);
+            var mediaUploaded = await DbContext.Files.AsNoTracking()
+                .AnyAsync(f => f.Hash == mediaHash && f.Uploaded).ConfigureAwait(false);
+            entity.ImageMediaHash = mediaUploaded ? mediaHash : null;
+            if (mediaUploaded)
+            {
+                await _communityMedia.RecordMediaAsync(DbContext, mediaHash,
+                    UserUID, dto.ContentType, dto.Size).ConfigureAwait(false);
+            }
         }
         if (dto.AlbumId != entity.AlbumId)
         {
@@ -637,7 +651,61 @@ public partial class SpheneHub
             .AnyAsync(l => l.ImageId == entity.Id && l.LikerUID == UserUID).ConfigureAwait(false);
         return new UserProfileGalleryImageDto(entity.Id, entity.ImageBase64, entity.FileName,
             entity.ContentType, entity.Size, entity.Caption, entity.SortOrder, entity.CreatedAt,
-            entity.AlbumId, likes, mine);
+            entity.AlbumId, likes, mine, entity.ImageMediaHash);
+    }
+
+    /// <summary>
+    /// Single profile-photo read - the feed only ships thumbnails, so the viewer upgrades to the canonical row
+    /// on demand. Same read gate as <see cref="UserToggleProfileGalleryImageLike"/>: owner, paired users within
+    /// the profile visibility, and strangers only at the public Everyone tier.
+    /// </summary>
+    [Authorize(Policy = "Identified")]
+    public async Task<UserProfileGalleryImageDto?> UserGetProfileGalleryImage(
+        UserProfileGalleryImageRequestDto dto)
+    {
+        _logger.LogCall(SpheneHubLogger.Args(dto));
+        if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return null;
+
+        var image = await DbContext.UserProfileGalleryImages.AsNoTracking()
+            .SingleOrDefaultAsync(g => g.Id == dto.ImageId).ConfigureAwait(false);
+        if (image == null) return null;
+
+        var isSelf = string.Equals(image.UserUID, UserUID, StringComparison.Ordinal);
+        if (!isSelf)
+        {
+            var allUserPairs = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
+            if (allUserPairs.Contains(image.UserUID, StringComparer.Ordinal))
+            {
+                // Paired readers see exactly what UserGetProfileExtras ships -
+                // a hidden Gallery section reads as empty there and must not leak here.
+                var profile = await DbContext.UserProfileData.AsNoTracking()
+                    .Where(p => p.UserUID == image.UserUID)
+                    .Select(p => new { p.ProfileVisibility, p.FlaggedForReport, p.ProfileDisabled })
+                    .SingleOrDefaultAsync().ConfigureAwait(false);
+                if (profile == null || profile.FlaggedForReport || profile.ProfileDisabled
+                    || ((ProfileVisibility)profile.ProfileVisibility).HasFlag(ProfileVisibility.HideGallery))
+                {
+                    return null;
+                }
+            }
+            else
+            {
+                // Strangers read only what the public profile ships - the same
+                // opt-in + Everyone-tier gate as the like toggle.
+                var profile = await LoadPublicTargetAsync(image.UserUID).ConfigureAwait(false);
+                if (profile == null || ProfileAudience.GetTier(profile.ProfileVisibility,
+                        profile.ProfileAudience, ProfileVisibility.HideGallery) != ProfileAudienceTier.Everyone)
+                {
+                    return null;
+                }
+            }
+        }
+
+        var likeData = await GetProfileGalleryLikeData([image.Id]).ConfigureAwait(false);
+        return new UserProfileGalleryImageDto(image.Id, image.ImageBase64, image.FileName,
+            image.ContentType, image.Size, image.Caption, image.SortOrder, image.CreatedAt,
+            image.AlbumId, likeData.Counts.GetValueOrDefault(image.Id),
+            likeData.Mine.Contains(image.Id), image.ImageMediaHash);
     }
 
     [Authorize(Policy = "Identified")]

@@ -201,7 +201,7 @@ public partial class SpheneHub
                 .OrderBy(g => g.SortOrder).ThenByDescending(g => g.CreatedAt)
                 .Select(g => new { g.Id, g.ImageBase64, g.FileName,
                     g.ContentType, g.Size, g.Caption, g.SortOrder, g.CreatedAt,
-                    g.AlbumId })
+                    g.AlbumId, g.ImageMediaHash })
                 .ToListAsync().ConfigureAwait(false);
             var likeData = await GetProfileGalleryLikeData(
                 images.Select(g => g.Id).ToList()).ConfigureAwait(false);
@@ -209,7 +209,7 @@ public partial class SpheneHub
                 g.ImageBase64, g.FileName, g.ContentType, g.Size, g.Caption,
                 g.SortOrder, g.CreatedAt, g.AlbumId,
                 likeData.Counts.GetValueOrDefault(g.Id),
-                likeData.Mine.Contains(g.Id))).ToList();
+                likeData.Mine.Contains(g.Id), g.ImageMediaHash)).ToList();
             albums = await DbContext.UserProfileGalleryAlbums.AsNoTracking()
                 .Where(a => a.UserUID == uid)
                 .OrderBy(a => a.SortOrder).ThenBy(a => a.CreatedAt)
