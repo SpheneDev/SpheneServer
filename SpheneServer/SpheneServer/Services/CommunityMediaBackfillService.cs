@@ -18,12 +18,15 @@ public sealed class CommunityMediaBackfillService : BackgroundService
     private const int BatchSize = 25;
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ErrorBackoff = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
 
     private readonly IDbContextFactory<SpheneDbContext> _dbFactory;
     private readonly IConfigurationService<ServerConfiguration> _config;
     private readonly ServerTokenGenerator _tokenGenerator;
     private readonly ILogger<CommunityMediaBackfillService> _logger;
     private readonly HttpClient _httpClient;
+    private int _probeOutageCount;
+    private bool _drainedLogged;
 
     public CommunityMediaBackfillService(IDbContextFactory<SpheneDbContext> dbFactory,
         IConfigurationService<ServerConfiguration> config,
@@ -61,14 +64,38 @@ public sealed class CommunityMediaBackfillService : BackgroundService
         }
 
         var uploadBase = new Uri(cdn, "community/media/").ToString();
+        var healthProbe = new Uri(cdn, "health");
 
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                var migrated = await SweepAsync(uploadBase, stoppingToken).ConfigureAwait(false);
-                if (migrated == 0)
+                // Hosted services start before the listeners do - a reverse proxy in front
+                // of the file server answers 5xx until the upstream binds, so every upload
+                // in that window would 503. Gate sweeps on the anonymous health endpoint.
+                if (!await ProbeCdnAsync(healthProbe, stoppingToken).ConfigureAwait(false))
                 {
+                    await Task.Delay(PollInterval, stoppingToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                var (migrated, pending) = await SweepAsync(uploadBase, stoppingToken).ConfigureAwait(false);
+                if (migrated > 0)
+                {
+                    _drainedLogged = false;
+                    _logger.LogInformation("Media backfill migrated {count} row(s) this sweep", migrated);
+                }
+                else
+                {
+                    if (pending == 0 && !_drainedLogged)
+                    {
+                        _drainedLogged = true;
+                        _logger.LogInformation("Media backfill queue drained - all base64 media migrated");
+                    }
+                    else if (pending > 0)
+                    {
+                        _drainedLogged = false;
+                    }
                     await Task.Delay(PollInterval, stoppingToken).ConfigureAwait(false);
                 }
             }
@@ -91,8 +118,12 @@ public sealed class CommunityMediaBackfillService : BackgroundService
         }
     }
 
-    /// <summary>One bounded sweep across every media-carrying entity type.</summary>
-    private async Task<int> SweepAsync(string uploadBase, CancellationToken token)
+    /// <summary>
+    /// One bounded sweep across every media-carrying entity type - returns rows migrated
+    /// plus candidates still in the selection (skipped/failed), so the caller can tell a
+    /// drained queue apart from rows pending retry.
+    /// </summary>
+    private async Task<(int Migrated, int Pending)> SweepAsync(string uploadBase, CancellationToken token)
     {
         await using var ctx = await _dbFactory.CreateDbContextAsync(token).ConfigureAwait(false);
         var migrated = 0;
@@ -313,7 +344,51 @@ public sealed class CommunityMediaBackfillService : BackgroundService
         {
             await ctx.SaveChangesAsync(token).ConfigureAwait(false);
         }
-        return migrated;
+        var pending = gallery.Count + events.Count + welcome.Count + profiles.Count + profilePhotos.Count;
+        return (migrated, pending);
+    }
+
+    /// <summary>
+    /// File-server readiness gate. Any non-5xx response counts as reachable - deployments
+    /// fronting the CDN without a /health route still migrate, while a 5xx (proxy before
+    /// bound upstream, or the app itself down) pauses sweeps instead of burning a batch
+    /// of guaranteed-failed uploads. Transport failures and probe timeouts count as down.
+    /// </summary>
+    private async Task<bool> ProbeCdnAsync(Uri healthUri, CancellationToken token)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(ProbeTimeout);
+            using var response = await _httpClient.GetAsync(healthUri, timeout.Token).ConfigureAwait(false);
+            if ((int)response.StatusCode < 500)
+            {
+                if (_probeOutageCount > 0)
+                {
+                    _logger.LogInformation("File server reachable again after {count} failed probes - resuming media backfill", _probeOutageCount);
+                }
+                _probeOutageCount = 0;
+                return true;
+            }
+            ReportProbeOutage(response.StatusCode.ToString());
+            return false;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ReportProbeOutage(ex.GetType().Name);
+            return false;
+        }
+    }
+
+    private void ReportProbeOutage(string detail)
+    {
+        _probeOutageCount++;
+        _logger.LogDebug("Media backfill paused - file server not ready ({detail}, outage #{count})",
+            detail, _probeOutageCount);
     }
 
     /// <summary>
