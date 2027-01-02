@@ -82,10 +82,12 @@ public class SpheneDbContext : DbContext
     public DbSet<SyncshellCommunityStaffRole> SyncshellCommunityStaffRoles { get; set; }
     public DbSet<SyncshellCommunityStaffAssignment> SyncshellCommunityStaffAssignments { get; set; }
     public DbSet<SyncshellCommunityGalleryImageLike> SyncshellCommunityGalleryImageLikes { get; set; }
+    public DbSet<SyncshellCommunityGalleryImageView> SyncshellCommunityGalleryImageViews { get; set; }
     public DbSet<UserHousingProperty> UserHousingProperties { get; set; }
     public DbSet<UserProfileGalleryImage> UserProfileGalleryImages { get; set; }
     public DbSet<UserProfileGalleryAlbum> UserProfileGalleryAlbums { get; set; }
     public DbSet<UserProfileGalleryImageLike> UserProfileGalleryImageLikes { get; set; }
+    public DbSet<UserProfileGalleryImageView> UserProfileGalleryImageViews { get; set; }
     public DbSet<UserProfileBlogPost> UserProfileBlogPosts { get; set; }
     public DbSet<UserProfileBlogPostView> UserProfileBlogPostViews { get; set; }
     public DbSet<ModFile> ModFiles { get; set; }
@@ -176,6 +178,11 @@ public class SpheneDbContext : DbContext
         mb.Entity<UserProfileGalleryImageLike>().HasOne(l => l.Image).WithMany()
             .HasForeignKey(l => l.ImageId).OnDelete(DeleteBehavior.Cascade);
         mb.Entity<UserProfileGalleryImageLike>().HasIndex(l => l.LikerUID);
+        mb.Entity<UserProfileGalleryImageView>().ToTable("user_profile_gallery_image_views");
+        mb.Entity<UserProfileGalleryImageView>().HasKey(v => new { v.ImageId, v.ViewerUID });
+        mb.Entity<UserProfileGalleryImageView>().HasOne(v => v.Image).WithMany()
+            .HasForeignKey(v => v.ImageId).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<UserProfileGalleryImageView>().HasIndex(v => v.ViewerUID);
         mb.Entity<UserProfileBlogPost>().ToTable("user_profile_blog_posts");
         mb.Entity<UserProfileBlogPost>().HasIndex(b => b.UserUID);
         mb.Entity<UserProfileBlogPostView>().ToTable("user_profile_blog_post_views");
@@ -322,6 +329,12 @@ public class SpheneDbContext : DbContext
         mb.Entity<SyncshellCommunityGalleryImageLike>().HasOne(l => l.Group).WithMany().HasForeignKey(l => l.GroupGID).OnDelete(DeleteBehavior.NoAction);
         mb.Entity<SyncshellCommunityGalleryImageLike>().HasIndex(l => l.GroupGID);
         mb.Entity<SyncshellCommunityGalleryImageLike>().HasIndex(l => l.UserUID);
+        mb.Entity<SyncshellCommunityGalleryImageView>().ToTable("syncshell_community_gallery_image_views");
+        mb.Entity<SyncshellCommunityGalleryImageView>().HasKey(v => new { v.ImageId, v.UserUID });
+        mb.Entity<SyncshellCommunityGalleryImageView>().HasOne(v => v.Image).WithMany().HasForeignKey(v => v.ImageId).OnDelete(DeleteBehavior.Cascade);
+        mb.Entity<SyncshellCommunityGalleryImageView>().HasOne(v => v.Group).WithMany().HasForeignKey(v => v.GroupGID).OnDelete(DeleteBehavior.NoAction);
+        mb.Entity<SyncshellCommunityGalleryImageView>().HasIndex(v => v.GroupGID);
+        mb.Entity<SyncshellCommunityGalleryImageView>().HasIndex(v => v.UserUID);
         mb.Entity<SyncshellCommunityStaffAssignment>().HasIndex(a => a.RoleId);
         mb.Entity<SyncshellCommunityStaffAssignment>().HasIndex(a => new { a.GroupGID, a.UserUID, a.RoleId }).IsUnique();
         

@@ -45,5 +45,9 @@ public class SyncshellCommunityGalleryImage
     /// <summary>JSON list of member UIDs for <c>SelectedMembers</c> audiences.</summary>
     public string? AllowedUidsJson { get; set; }
 
+    /// <summary>Denormalized unique-viewer count - incremented only by rows that win the
+    /// dedup insert into <c>syncshell_community_gallery_image_views</c>.</summary>
+    public int ViewCount { get; set; }
+
     public DateTime CreatedAt { get; set; }
 }

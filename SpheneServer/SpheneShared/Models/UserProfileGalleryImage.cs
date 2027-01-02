@@ -36,5 +36,9 @@ public class UserProfileGalleryImage
 
     public int SortOrder { get; set; }
 
+    /// <summary>Denormalized unique-viewer count - incremented only by rows that win the
+    /// dedup insert into <c>user_profile_gallery_image_views</c>.</summary>
+    public int ViewCount { get; set; }
+
     public DateTime CreatedAt { get; set; }
 }

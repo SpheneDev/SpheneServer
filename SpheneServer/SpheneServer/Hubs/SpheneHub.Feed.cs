@@ -881,9 +881,71 @@ public partial class SpheneHub
             SyncshellFeedItemKind.Blog => (int)CommentTargetKind.Blog,
             _ => -1,
         };
+        // Photo rows carry no comment thread - their engagement lives in the two
+        // gallery like/view tables (community rows by gid, followed-profile rows gid-less).
+        var photoIds = page.Where(i => i.Kind == SyncshellFeedItemKind.Photo)
+            .Select(i => i.ItemId ?? i.Id).ToList();
+        var photoLikes = new Dictionary<long, int>();
+        var photoLikedByMe = new HashSet<long>();
+        var photoViews = new Dictionary<long, int>();
+        var communityPhotoIds = page.Where(i => i.Kind == SyncshellFeedItemKind.Photo
+                && !string.IsNullOrEmpty(i.GroupGID))
+            .Select(i => i.ItemId ?? i.Id).ToList();
+        if (communityPhotoIds.Count > 0)
+        {
+            foreach (var g in await DbContext.SyncshellCommunityGalleryImageLikes.AsNoTracking()
+                .Where(l => communityPhotoIds.Contains(l.ImageId))
+                .GroupBy(l => l.ImageId)
+                .Select(x => new { x.Key, Count = x.Count() })
+                .ToListAsync().ConfigureAwait(false))
+            {
+                photoLikes[g.Key] = g.Count;
+            }
+            foreach (var id in await DbContext.SyncshellCommunityGalleryImageLikes.AsNoTracking()
+                .Where(l => l.UserUID == UserUID && communityPhotoIds.Contains(l.ImageId))
+                .Select(l => l.ImageId).ToListAsync().ConfigureAwait(false))
+            {
+                photoLikedByMe.Add(id);
+            }
+            foreach (var g in await DbContext.SyncshellCommunityGallery.AsNoTracking()
+                .Where(g => communityPhotoIds.Contains(g.Id))
+                .Select(g => new { g.Id, g.ViewCount })
+                .ToListAsync().ConfigureAwait(false))
+            {
+                photoViews[g.Id] = g.ViewCount;
+            }
+        }
+        var profilePhotoIds = page.Where(i => i.Kind == SyncshellFeedItemKind.Photo
+                && string.IsNullOrEmpty(i.GroupGID))
+            .Select(i => i.ItemId ?? i.Id).ToList();
+        if (profilePhotoIds.Count > 0)
+        {
+            foreach (var g in await DbContext.UserProfileGalleryImageLikes.AsNoTracking()
+                .Where(l => profilePhotoIds.Contains(l.ImageId))
+                .GroupBy(l => l.ImageId)
+                .Select(x => new { x.Key, Count = x.Count() })
+                .ToListAsync().ConfigureAwait(false))
+            {
+                photoLikes[g.Key] = g.Count;
+            }
+            foreach (var id in await DbContext.UserProfileGalleryImageLikes.AsNoTracking()
+                .Where(l => l.LikerUID == UserUID && profilePhotoIds.Contains(l.ImageId))
+                .Select(l => l.ImageId).ToListAsync().ConfigureAwait(false))
+            {
+                photoLikedByMe.Add(id);
+            }
+            foreach (var g in await DbContext.UserProfileGalleryImages.AsNoTracking()
+                .Where(g => profilePhotoIds.Contains(g.Id))
+                .Select(g => new { g.Id, g.ViewCount })
+                .ToListAsync().ConfigureAwait(false))
+            {
+                photoViews[g.Id] = g.ViewCount;
+            }
+        }
+
         var targetKinds = page.Select(i => TargetOf(i.Kind))
             .Where(k => k >= 0).Distinct().ToList();
-        if (targetKinds.Count == 0) return page;
+        if (targetKinds.Count == 0 && photoIds.Count == 0) return page;
 
         var reactions = new Dictionary<(int, long), int>();
         var likeCounts = new Dictionary<(int, long), int>();
@@ -942,8 +1004,17 @@ public partial class SpheneHub
         return page.Select(i =>
         {
             var tk = TargetOf(i.Kind);
-            if (tk < 0) return i;
             var id = i.ItemId ?? i.Id;
+            if (i.Kind == SyncshellFeedItemKind.Photo)
+            {
+                return i with
+                {
+                    LikeCount = photoLikes.GetValueOrDefault(id),
+                    LikedByMe = photoLikedByMe.Contains(id),
+                    ViewCount = photoViews.TryGetValue(id, out var vc) ? vc : i.ViewCount,
+                };
+            }
+            if (tk < 0) return i;
             return i with
             {
                 CommentCount = comments.TryGetValue((tk, id), out var cc)

@@ -488,11 +488,15 @@ public partial class SpheneHub
         var isSelf = string.Equals(requestedUid, UserUID, StringComparison.Ordinal);
         var vis = (ProfileVisibility)data.ProfileVisibility;
         var show = (ProfileVisibility flag) => isSelf || !vis.HasFlag(flag);
-        var followerCount = isSelf
+        // Follow edges only exist for opted-in public profiles - the counts are
+        // the same public surface, and skipping non-opted targets keeps the hot
+        // pair-list profile pull free of two extra COUNT queries.
+        var countFollows = isSelf || data.PublicProfileOptIn;
+        var followerCount = countFollows
             ? await DbContext.UserFollows.AsNoTracking()
                 .CountAsync(f => f.TargetUID == requestedUid).ConfigureAwait(false)
             : (int?)null;
-        var followingCount = isSelf
+        var followingCount = countFollows
             ? await DbContext.UserFollows.AsNoTracking()
                 .CountAsync(f => f.FollowerUID == requestedUid).ConfigureAwait(false)
             : (int?)null;
@@ -553,14 +557,14 @@ public partial class SpheneHub
                 .OrderBy(g => g.SortOrder).ThenByDescending(g => g.CreatedAt)
                 .Select(g => new { g.Id, g.ImageBase64, g.FileName,
                     g.ContentType, g.Size, g.Caption, g.SortOrder, g.CreatedAt, g.AlbumId,
-                    g.ImageMediaHash })
+                    g.ImageMediaHash, g.ViewCount })
                 .ToListAsync().ConfigureAwait(false);
             var likeData = await GetProfileGalleryLikeData(images.Select(g => g.Id).ToList())
                 .ConfigureAwait(false);
             gallery = images.Select(g => new UserProfileGalleryImageDto(g.Id, g.ImageBase64,
                 g.FileName, g.ContentType, g.Size, g.Caption, g.SortOrder, g.CreatedAt,
                 g.AlbumId, likeData.Counts.GetValueOrDefault(g.Id), likeData.Mine.Contains(g.Id),
-                g.ImageMediaHash))
+                g.ImageMediaHash, g.ViewCount))
                 .ToList();
 
             albums = await DbContext.UserProfileGalleryAlbums
@@ -651,7 +655,7 @@ public partial class SpheneHub
             .AnyAsync(l => l.ImageId == entity.Id && l.LikerUID == UserUID).ConfigureAwait(false);
         return new UserProfileGalleryImageDto(entity.Id, entity.ImageBase64, entity.FileName,
             entity.ContentType, entity.Size, entity.Caption, entity.SortOrder, entity.CreatedAt,
-            entity.AlbumId, likes, mine, entity.ImageMediaHash);
+            entity.AlbumId, likes, mine, entity.ImageMediaHash, entity.ViewCount);
     }
 
     /// <summary>
@@ -671,41 +675,101 @@ public partial class SpheneHub
         if (image == null) return null;
 
         var isSelf = string.Equals(image.UserUID, UserUID, StringComparison.Ordinal);
-        if (!isSelf)
+        if (!isSelf && !await ProfileGalleryImageVisibleToCaller(image.UserUID).ConfigureAwait(false))
         {
-            var allUserPairs = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
-            if (allUserPairs.Contains(image.UserUID, StringComparer.Ordinal))
-            {
-                // Paired readers see exactly what UserGetProfileExtras ships -
-                // a hidden Gallery section reads as empty there and must not leak here.
-                var profile = await DbContext.UserProfileData.AsNoTracking()
-                    .Where(p => p.UserUID == image.UserUID)
-                    .Select(p => new { p.ProfileVisibility, p.FlaggedForReport, p.ProfileDisabled })
-                    .SingleOrDefaultAsync().ConfigureAwait(false);
-                if (profile == null || profile.FlaggedForReport || profile.ProfileDisabled
-                    || ((ProfileVisibility)profile.ProfileVisibility).HasFlag(ProfileVisibility.HideGallery))
-                {
-                    return null;
-                }
-            }
-            else
-            {
-                // Strangers read only what the public profile ships - the same
-                // opt-in + Everyone-tier gate as the like toggle.
-                var profile = await LoadPublicTargetAsync(image.UserUID).ConfigureAwait(false);
-                if (profile == null || ProfileAudience.GetTier(profile.ProfileVisibility,
-                        profile.ProfileAudience, ProfileVisibility.HideGallery) != ProfileAudienceTier.Everyone)
-                {
-                    return null;
-                }
-            }
+            return null;
         }
 
         var likeData = await GetProfileGalleryLikeData([image.Id]).ConfigureAwait(false);
         return new UserProfileGalleryImageDto(image.Id, image.ImageBase64, image.FileName,
             image.ContentType, image.Size, image.Caption, image.SortOrder, image.CreatedAt,
             image.AlbumId, likeData.Counts.GetValueOrDefault(image.Id),
-            likeData.Mine.Contains(image.Id), image.ImageMediaHash);
+            likeData.Mine.Contains(image.Id), image.ImageMediaHash, image.ViewCount);
+    }
+
+    /// <summary>Non-owner read gate for a profile photo - paired readers get what
+    /// <see cref="UserGetProfileExtras"/> ships; strangers only the Everyone tier.</summary>
+    private async Task<bool> ProfileGalleryImageVisibleToCaller(string ownerUid)
+    {
+        var allUserPairs = await GetAllPairedUnpausedUsers().ConfigureAwait(false);
+        if (allUserPairs.Contains(ownerUid, StringComparer.Ordinal))
+        {
+            // Paired readers see exactly what UserGetProfileExtras ships -
+            // a hidden Gallery section reads as empty there and must not leak here.
+            var profile = await DbContext.UserProfileData.AsNoTracking()
+                .Where(p => p.UserUID == ownerUid)
+                .Select(p => new { p.ProfileVisibility, p.FlaggedForReport, p.ProfileDisabled })
+                .SingleOrDefaultAsync().ConfigureAwait(false);
+            return profile != null && !profile.FlaggedForReport && !profile.ProfileDisabled
+                && !((ProfileVisibility)profile.ProfileVisibility).HasFlag(ProfileVisibility.HideGallery);
+        }
+
+        // Strangers read only what the public profile ships - the same
+        // opt-in + Everyone-tier gate as the like toggle.
+        var pub = await LoadPublicTargetAsync(ownerUid).ConfigureAwait(false);
+        return pub != null && ProfileAudience.GetTier(pub.ProfileVisibility,
+            pub.ProfileAudience, ProfileVisibility.HideGallery) == ProfileAudienceTier.Everyone;
+    }
+
+    /// <summary>
+    /// Marks a profile photo as seen by the caller - deduplicated per (image, viewer); owner reads and out-of-scope images never count.
+    /// Same read gate as <see cref="UserGetProfileGalleryImage"/>.
+    /// </summary>
+    [Authorize(Policy = "Identified")]
+    public async Task UserMarkProfileGalleryImageViewed(UserProfileGalleryImageRequestDto dto)
+    {
+        _logger.LogCall(SpheneHubLogger.Args(dto.ImageId));
+        if (!string.Equals(dto.User.UID, UserUID, StringComparison.Ordinal)) return;
+
+        var image = await DbContext.UserProfileGalleryImages.AsNoTracking()
+            .Where(g => g.Id == dto.ImageId)
+            .Select(g => new { g.UserUID })
+            .SingleOrDefaultAsync().ConfigureAwait(false);
+        if (image == null || string.Equals(image.UserUID, UserUID, StringComparison.Ordinal)) return;
+        if (!await ProfileGalleryImageVisibleToCaller(image.UserUID).ConfigureAwait(false)) return;
+
+        // Dedup insert first - the (image, viewer) primary key keeps the pair
+        // unique, so only the row that wins the insert bumps the counter.
+        if (DbContext.Database.IsRelational())
+        {
+            var inserted = await DbContext.Database.ExecuteSqlRawAsync(
+                "INSERT INTO user_profile_gallery_image_views (image_id, viewer_uid, viewed_at)"
+                + " VALUES ({0}, {1}, {2}) ON CONFLICT (image_id, viewer_uid) DO NOTHING",
+                dto.ImageId, UserUID, DateTime.UtcNow).ConfigureAwait(false);
+            if (inserted > 0)
+            {
+                await DbContext.Database.ExecuteSqlRawAsync(
+                    "UPDATE user_profile_gallery_images SET view_count = view_count + 1 WHERE id = {0}",
+                    dto.ImageId).ConfigureAwait(false);
+            }
+            return;
+        }
+
+        // Non-relational providers cannot run the upsert SQL - the PK still
+        // enforces the same once-per-viewer dedup through the tracker.
+        var view = new UserProfileGalleryImageView
+        {
+            ImageId = dto.ImageId,
+            ViewerUID = UserUID,
+            ViewedAt = DateTime.UtcNow,
+        };
+        try
+        {
+            DbContext.UserProfileGalleryImageViews.Add(view);
+            await DbContext.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
+        {
+            DbContext.Entry(view).State = EntityState.Detached;
+            return;
+        }
+        var counted = await DbContext.UserProfileGalleryImages
+            .SingleOrDefaultAsync(g => g.Id == dto.ImageId).ConfigureAwait(false);
+        if (counted != null)
+        {
+            counted.ViewCount += 1;
+            await DbContext.SaveChangesAsync().ConfigureAwait(false);
+        }
     }
 
     [Authorize(Policy = "Identified")]

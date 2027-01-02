@@ -192,6 +192,14 @@ public partial class SpheneHub
             .AnyAsync(f => f.FollowerUID == UserUID && f.TargetUID == uid)
             .ConfigureAwait(false);
 
+        // The public view exposes the aggregate counts too - the target is
+        // opted-in by definition (LoadPublicTargetAsync), and the numbers are
+        // the same public surface as the Following flag.
+        var followerCount = await DbContext.UserFollows.AsNoTracking()
+            .CountAsync(f => f.TargetUID == uid).ConfigureAwait(false);
+        var followingCount = await DbContext.UserFollows.AsNoTracking()
+            .CountAsync(f => f.FollowerUID == uid).ConfigureAwait(false);
+
         List<UserProfileGalleryImageDto>? gallery = null;
         List<UserProfileGalleryAlbumDto>? albums = null;
         if (visible(ProfileVisibility.HideGallery))
@@ -201,7 +209,7 @@ public partial class SpheneHub
                 .OrderBy(g => g.SortOrder).ThenByDescending(g => g.CreatedAt)
                 .Select(g => new { g.Id, g.ImageBase64, g.FileName,
                     g.ContentType, g.Size, g.Caption, g.SortOrder, g.CreatedAt,
-                    g.AlbumId, g.ImageMediaHash })
+                    g.AlbumId, g.ImageMediaHash, g.ViewCount })
                 .ToListAsync().ConfigureAwait(false);
             var likeData = await GetProfileGalleryLikeData(
                 images.Select(g => g.Id).ToList()).ConfigureAwait(false);
@@ -209,7 +217,7 @@ public partial class SpheneHub
                 g.ImageBase64, g.FileName, g.ContentType, g.Size, g.Caption,
                 g.SortOrder, g.CreatedAt, g.AlbumId,
                 likeData.Counts.GetValueOrDefault(g.Id),
-                likeData.Mine.Contains(g.Id), g.ImageMediaHash)).ToList();
+                likeData.Mine.Contains(g.Id), g.ImageMediaHash, g.ViewCount)).ToList();
             albums = await DbContext.UserProfileGalleryAlbums.AsNoTracking()
                 .Where(a => a.UserUID == uid)
                 .OrderBy(a => a.SortOrder).ThenBy(a => a.CreatedAt)
@@ -228,7 +236,8 @@ public partial class SpheneHub
             visible(ProfileVisibility.HideStatusMessage) ? profile.StatusMessage : null,
             visible(ProfileVisibility.HideLinks)
                 ? DeserializeJson<List<UserProfileLinkDto>>(profile.LinksJson) : null,
-            gallery, albums);
+            gallery, albums,
+            FollowerCount: followerCount, FollowingCount: followingCount);
     }
 
     [Authorize(Policy = "Identified")]

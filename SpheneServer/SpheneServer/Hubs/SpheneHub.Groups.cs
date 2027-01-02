@@ -3174,11 +3174,7 @@ public partial class SpheneHub
         var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID, UserUID).ConfigureAwait(false);
         var isStaff = await IsCommunityStaff(dto.Group.GID).ConfigureAwait(false);
         if (!isMember && !isStaff) return null;
-
-        var isUploader = string.Equals(image.UploadedByUid, UserUID, StringComparison.Ordinal);
-        var published = image.Status == (int)SyncshellGalleryImageStatus.Published;
-        if ((!published && !isStaff && !isUploader)
-            || !GalleryAudienceVisible(image.Audience, image.AllowedUidsJson, isStaff, image.UploadedByUid))
+        if (!CommunityGalleryImageVisibleToCaller(image, isStaff))
         {
             return null;
         }
@@ -3187,6 +3183,75 @@ public partial class SpheneHub
         return MapGallery(image,
             likeData.Counts.GetValueOrDefault(image.Id),
             likeData.Mine.Contains(image.Id));
+    }
+
+    /// <summary>Non-staff visibility for one gallery image - publication state plus the audience/allow-list check.</summary>
+    private bool CommunityGalleryImageVisibleToCaller(
+        SyncshellCommunityGalleryImage image, bool isStaff)
+    {
+        var isUploader = string.Equals(image.UploadedByUid, UserUID, StringComparison.Ordinal);
+        var published = image.Status == (int)SyncshellGalleryImageStatus.Published;
+        return (published || isStaff || isUploader)
+            && GalleryAudienceVisible(image.Audience, image.AllowedUidsJson, isStaff, image.UploadedByUid);
+    }
+
+    /// <summary>
+    /// Marks a community gallery photo as seen by the caller - deduplicated per (image, viewer);
+    /// the uploader's own reads and out-of-scope images never count. Same read gate as <see cref="GroupGetCommunityGalleryImage"/>.
+    /// </summary>
+    [Authorize(Policy = "Identified")]
+    public async Task GroupMarkCommunityGalleryImageViewed(SyncshellGalleryImageRequestDto dto)
+    {
+        _logger.LogCall(SpheneHubLogger.Args(dto.ImageId));
+        var image = await DbContext.SyncshellCommunityGallery
+            .SingleOrDefaultAsync(g => g.Id == dto.ImageId && g.GroupGID == dto.Group.GID)
+            .ConfigureAwait(false);
+        if (image == null) return;
+        if (string.Equals(image.UploadedByUid, UserUID, StringComparison.Ordinal)) return;
+
+        var (isMember, _) = await TryValidateUserInGroup(dto.Group.GID, UserUID).ConfigureAwait(false);
+        var isStaff = await IsCommunityStaff(dto.Group.GID).ConfigureAwait(false);
+        if (!isMember && !isStaff) return;
+        if (!CommunityGalleryImageVisibleToCaller(image, isStaff)) return;
+
+        // Dedup insert first - the (image, viewer) primary key keeps the pair
+        // unique, so only the row that wins the insert bumps the counter.
+        if (DbContext.Database.IsRelational())
+        {
+            var inserted = await DbContext.Database.ExecuteSqlRawAsync(
+                "INSERT INTO syncshell_community_gallery_image_views (image_id, user_uid, group_gid, viewed_at)"
+                + " VALUES ({0}, {1}, {2}, {3}) ON CONFLICT (image_id, user_uid) DO NOTHING",
+                dto.ImageId, UserUID, dto.Group.GID, DateTime.UtcNow).ConfigureAwait(false);
+            if (inserted > 0)
+            {
+                await DbContext.Database.ExecuteSqlRawAsync(
+                    "UPDATE syncshell_community_gallery SET view_count = view_count + 1 WHERE id = {0}",
+                    dto.ImageId).ConfigureAwait(false);
+            }
+            return;
+        }
+
+        // Non-relational providers cannot run the upsert SQL - the PK still
+        // enforces the same once-per-viewer dedup through the tracker.
+        var view = new SyncshellCommunityGalleryImageView
+        {
+            ImageId = dto.ImageId,
+            UserUID = UserUID,
+            GroupGID = dto.Group.GID,
+            ViewedAt = DateTime.UtcNow,
+        };
+        try
+        {
+            DbContext.SyncshellCommunityGalleryImageViews.Add(view);
+            await DbContext.SaveChangesAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
+        {
+            DbContext.Entry(view).State = EntityState.Detached;
+            return;
+        }
+        image.ViewCount += 1;
+        await DbContext.SaveChangesAsync().ConfigureAwait(false);
     }
 
     /// <summary>
@@ -3605,7 +3670,7 @@ public partial class SpheneHub
         g.SortOrder, g.CreatedAt, g.AlbumId, g.UploadedByUid,
         (Sphene.API.Data.Enum.SyncshellGalleryImageStatus)g.Status, likeCount, likedByMe,
         (Sphene.API.Data.Enum.SyncshellGalleryAudience)g.Audience,
-        DeserializeJson<List<string>>(g.AllowedUidsJson), g.ImageMediaHash);
+        DeserializeJson<List<string>>(g.AllowedUidsJson), g.ImageMediaHash, g.ViewCount);
 
     /// <summary>Like counts + the caller's like state for a gallery page.</summary>
     private async Task<(Dictionary<long, int> Counts, HashSet<long> Mine)> GetGalleryLikeData(

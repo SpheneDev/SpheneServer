@@ -2273,6 +2273,10 @@ namespace SpheneServer.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("uploaded_by_uid");
 
+                    b.Property<int>("ViewCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("view_count");
+
                     b.HasKey("Id")
                         .HasName("pk_syncshell_community_gallery");
 
@@ -2315,6 +2319,38 @@ namespace SpheneServer.Migrations
                         .HasDatabaseName("ix_syncshell_community_gallery_image_likes_user_uid");
 
                     b.ToTable("syncshell_community_gallery_image_likes", (string)null);
+                });
+
+            modelBuilder.Entity("SpheneShared.Models.SyncshellCommunityGalleryImageView", b =>
+                {
+                    b.Property<long>("ImageId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("image_id");
+
+                    b.Property<string>("UserUID")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("user_uid");
+
+                    b.Property<string>("GroupGID")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("group_gid");
+
+                    b.Property<DateTime>("ViewedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("viewed_at");
+
+                    b.HasKey("ImageId", "UserUID")
+                        .HasName("pk_syncshell_community_gallery_image_views");
+
+                    b.HasIndex("GroupGID")
+                        .HasDatabaseName("ix_syncshell_community_gallery_image_views_group_gid");
+
+                    b.HasIndex("UserUID")
+                        .HasDatabaseName("ix_syncshell_community_gallery_image_views_user_uid");
+
+                    b.ToTable("syncshell_community_gallery_image_views", (string)null);
                 });
 
             modelBuilder.Entity("SpheneShared.Models.SyncshellCommunityNewsPost", b =>
@@ -3333,6 +3369,10 @@ namespace SpheneServer.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("user_uid");
 
+                    b.Property<int>("ViewCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("view_count");
+
                     b.HasKey("Id")
                         .HasName("pk_user_profile_gallery_images");
 
@@ -3367,6 +3407,30 @@ namespace SpheneServer.Migrations
                         .HasDatabaseName("ix_user_profile_gallery_image_likes_liker_uid");
 
                     b.ToTable("user_profile_gallery_image_likes", (string)null);
+                });
+
+            modelBuilder.Entity("SpheneShared.Models.UserProfileGalleryImageView", b =>
+                {
+                    b.Property<long>("ImageId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("image_id");
+
+                    b.Property<string>("ViewerUID")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("viewer_uid");
+
+                    b.Property<DateTime>("ViewedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("viewed_at");
+
+                    b.HasKey("ImageId", "ViewerUID")
+                        .HasName("pk_user_profile_gallery_image_views");
+
+                    b.HasIndex("ViewerUID")
+                        .HasDatabaseName("ix_user_profile_gallery_image_views_viewer_uid");
+
+                    b.ToTable("user_profile_gallery_image_views", (string)null);
                 });
 
             modelBuilder.Entity("SpheneShared.Models.AreaBoundLocation", b =>
@@ -3969,6 +4033,26 @@ namespace SpheneServer.Migrations
                     b.Navigation("Image");
                 });
 
+            modelBuilder.Entity("SpheneShared.Models.SyncshellCommunityGalleryImageView", b =>
+                {
+                    b.HasOne("SpheneShared.Models.Group", "Group")
+                        .WithMany()
+                        .HasForeignKey("GroupGID")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_syncshell_community_gallery_image_views_groups_group_gid");
+
+                    b.HasOne("SpheneShared.Models.SyncshellCommunityGalleryImage", "Image")
+                        .WithMany()
+                        .HasForeignKey("ImageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_syncshell_community_gallery_image_views_syncshell_community");
+
+                    b.Navigation("Group");
+
+                    b.Navigation("Image");
+                });
+
             modelBuilder.Entity("SpheneShared.Models.SyncshellCommunityNewsPost", b =>
                 {
                     b.HasOne("SpheneShared.Models.Group", "Group")
@@ -4193,6 +4277,18 @@ namespace SpheneServer.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_user_profile_gallery_image_likes_user_profile_gallery_image");
+
+                    b.Navigation("Image");
+                });
+
+            modelBuilder.Entity("SpheneShared.Models.UserProfileGalleryImageView", b =>
+                {
+                    b.HasOne("SpheneShared.Models.UserProfileGalleryImage", "Image")
+                        .WithMany()
+                        .HasForeignKey("ImageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_user_profile_gallery_image_views_user_profile_gallery_image");
 
                     b.Navigation("Image");
                 });
